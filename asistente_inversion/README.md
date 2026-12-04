@@ -1,0 +1,97 @@
+# 🤖📈 Asistente de inversión con IA (Bolsa Mexicana)
+
+Un asistente que **lee noticias**, usa un **modelo de inteligencia artificial gratuito y local** para
+juzgar si cada noticia **beneficia o perjudica** a una acción, y **opera solo con dinero ficticio**
+para medir si de verdad acierta.
+
+> ⚠️ **Proyecto educativo.** Todo es una simulación con dinero falso. No es una recomendación de inversión.
+
+## ¿Cómo funciona?
+
+Cada día hábil, después del cierre de la Bolsa:
+
+1. **📰 Lee noticias** de Google Noticias (español de México) sobre las 36 emisoras del IPC y sobre la economía en general (Bolsa, Banxico, peso-dólar).
+2. **🧠 La IA juzga cada noticia** con un criterio fijo (archivo `src/analizador.py`):
+
+   | Calificación | Significado | Ejemplos |
+   |:---:|---|---|
+   | **+2** | Muy positiva | Resultados muy arriba de lo esperado, adquisición grande, mejora de calificación |
+   | **+1** | Positiva | Crecen ventas, expansión, nuevo producto |
+   | **0** | Neutral | Noticia informativa o que no es de esta empresa |
+   | **−1** | Negativa | Utilidades menores, costos más altos, regulación desfavorable |
+   | **−2** | Muy negativa | Fraude, multa grande, pérdidas fuertes, rebaja de calificación |
+
+   Además da su **confianza** (0 a 1), el **horizonte** (días, semanas o meses) y **una frase explicando por qué**.
+3. **📊 Calcula una puntuación por emisora:** el promedio de sus noticias recientes, donde las noticias más viejas y las de menor confianza pesan menos. El efecto de una noticia se reduce a la mitad cada 3 días.
+4. **💵 Opera con dinero ficticio** ($1,000,000 MXN por cartera, comisión de 0.25% + IVA):
+   - **Compra** las emisoras con puntuación ≥ +0.5, como máximo 6 y como máximo 25% en cada una.
+   - **Vende** si la puntuación baja de −0.5.
+5. **📝 Escribe un reporte** en `reportes/ULTIMO.md`: qué compró, qué vendió y **las noticias que lo motivaron**.
+
+### Las 3 carteras (para saber si la IA sirve)
+
+| Cartera | Qué hace | Para qué |
+|---|---|---|
+| `noticias_ia` | Decide con las noticias analizadas por la IA | **La estrategia principal** |
+| `momentum` | Compra lo que más subió en 60 días, sin leer noticias | Saber si las noticias aportan algo |
+| `indice` | Compra todas las emisoras por igual | Saber si la IA le gana al mercado |
+
+Si con el tiempo `noticias_ia` no le gana a las otras dos, las noticias no están ayudando.
+
+## Estructura
+
+```
+asistente_inversion/
+├── src/
+│   ├── config.py        ← parámetros: emisoras, capital, umbrales, modelo de IA
+│   ├── noticias.py      ← lee Google Noticias
+│   ├── analizador.py    ← el criterio de la IA (y un respaldo por palabras clave)
+│   ├── estrategias.py   ← cómo se decide qué comprar
+│   ├── cartera.py       ← simulación de compras y ventas con comisiones
+│   ├── precios.py       ← precios de Yahoo Finance
+│   └── ejecutar_dia.py  ← corre todo el proceso
+├── datos/       ← noticias evaluadas, operaciones e historial (CSV)
+├── estado/      ← lo que tiene cada cartera hoy (JSON)
+└── reportes/    ← reporte diario en Markdown
+```
+
+## Ejecutarlo en tu computadora
+
+1. Instala [Python 3.12+](https://www.python.org/) y [Ollama](https://ollama.com/download).
+2. Descarga el modelo de IA (unos 2 GB, una sola vez):
+
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+
+3. Instala las dependencias y ejecuta:
+
+   ```bash
+   cd asistente_inversion
+   pip install -r requirements.txt
+   python src/ejecutar_dia.py
+   ```
+
+**Prueba rápida sin modelo de IA** (usa palabras clave, con solo 5 emisoras):
+
+```bash
+python src/ejecutar_dia.py --analizador reglas --limite 5
+```
+
+Si tu computadora tiene más memoria, puedes usar un modelo más grande y preciso (por ejemplo `qwen2.5:7b`): cambia `OLLAMA_MODELO` en `src/config.py`.
+
+## Ejecución automática (GitHub Actions)
+
+El archivo `.github/workflows/asistente_diario.yml` corre el asistente **cada día hábil a las 17:17 (hora de la Ciudad de México)** en los servidores gratuitos de GitHub. Instala Ollama, descarga el modelo, corre la simulación y guarda los resultados en el repositorio.
+
+- GitHub solo ejecuta las tareas programadas desde la rama principal (`main`), así que el flujo debe estar en `main` para que corra solo.
+- También se puede correr a mano: pestaña **Actions** → *Asistente de inversión* → **Run workflow**.
+- En repositorios privados, GitHub da 2,000 minutos gratis al mes. Cada corrida debería tardar entre 15 y 40 minutos.
+
+## Limitaciones conocidas
+
+- Solo lee **títulos y resúmenes** de las noticias, no el artículo completo.
+- El modelo de 3B parámetros es pequeño: entiende bien el español, pero a veces se equivoca. El reporte muestra su razonamiento para que lo puedas revisar.
+- Las operaciones usan el **precio de cierre del día**; en la vida real habría pequeñas diferencias de precio.
+- La lista de emisoras se debe **revisar contra la composición oficial del IPC**, que cambia con el tiempo.
+- Pocas semanas de resultados no prueban nada: hacen falta **varios meses** para saber si la IA realmente agrega valor.
