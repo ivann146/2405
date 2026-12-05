@@ -51,6 +51,14 @@ def nombre(t):
     return "Mercado en general" if t == "MERCADO" else C.EMISORAS.get(t, (t,))[0]
 
 
+def texto_md(t):
+    """Escapa caracteres que Streamlit interpretaría como formato ($ para fórmulas, *, _, #...)."""
+    t = "" if t is None or (isinstance(t, float) and pd.isna(t)) else str(t)
+    for c in "\\`*_#[]$<>|~":
+        t = t.replace(c, "\\" + c)
+    return t
+
+
 def color_impacto(v):
     return "🟢" if v >= 0.5 else "🔴" if v <= -0.5 else "🟡"
 
@@ -239,15 +247,31 @@ elif pagina == "📰 Termómetro de noticias":
     f = f.sort_values("fecha_dt", ascending=False).assign(
         emisora=lambda x: x["ticker"].map(nombre),
         tono=lambda x: x["impacto"].map(lambda v: color_impacto(v) + f" {v:+d}"))
-    st.caption(f"{len(f)} noticias")
-    st.dataframe(
-        f[["fecha", "emisora", "tono", "titulo", "razon", "confianza", "horizonte", "fuente", "enlace"]],
-        hide_index=True, width="stretch", height=420,
-        column_config={"tono": "Calificación", "titulo": st.column_config.TextColumn("Noticia", width="large"),
-                       "razon": st.column_config.TextColumn("Razón de la IA", width="large"),
-                       "confianza": st.column_config.ProgressColumn("Confianza", min_value=0, max_value=1,
-                                                                    format="%.2f"),
-                       "enlace": st.column_config.LinkColumn("Enlace", display_text="abrir")})
+    c1, c2 = st.columns([3, 1])
+    c1.caption(f"{len(f)} noticias")
+    vista = c2.radio("Vista", ["Tarjetas", "Tabla"], horizontal=True, label_visibility="collapsed")
+    if vista == "Tarjetas":
+        POR_PAGINA = 20
+        paginas = max(1, -(-len(f) // POR_PAGINA))
+        pag = st.number_input(f"Página (de {paginas})", 1, paginas, 1) if paginas > 1 else 1
+        for _, ev in f.iloc[(pag - 1) * POR_PAGINA: pag * POR_PAGINA].iterrows():
+            with st.container(border=True):
+                enlace = f" · [abrir noticia ↗]({ev['enlace']})" if ev.get("enlace") else ""
+                st.markdown(f"**{ev['tono']}** · **{ev['emisora']}** · {ev['fecha_dt'].tz_convert('America/Mexico_City'):%Y-%m-%d %H:%M} · "
+                            f"{texto_md(ev.get('fuente', ''))}{enlace}")
+                st.markdown(f"##### {texto_md(ev['titulo'])}")
+                st.markdown(f"🧠 {texto_md(ev.get('razon', ''))}")
+                st.caption(f"Confianza: {float(ev['confianza']):.0%} · Horizonte: {ev.get('horizonte', '')}")
+    else:
+        st.dataframe(
+            f[["fecha", "emisora", "tono", "titulo", "razon", "confianza", "horizonte", "fuente", "enlace"]],
+            hide_index=True, width="stretch", height=420,
+            column_config={"tono": "Calificación", "titulo": st.column_config.TextColumn("Noticia", width="large"),
+                           "razon": st.column_config.TextColumn("Razón de la IA", width="large"),
+                           "confianza": st.column_config.ProgressColumn("Confianza", min_value=0, max_value=1,
+                                                                        format="%.2f"),
+                           "enlace": st.column_config.LinkColumn("Enlace", display_text="abrir")})
+        st.caption("En la tabla el texto largo se corta: pasa el mouse sobre la celda o usa la vista de tarjetas.")
 
 
 # ================================================================ 3. CARTERA
