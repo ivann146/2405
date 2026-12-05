@@ -26,7 +26,7 @@ EMISORAS = {
     "CHDRAUIB.MX": ("Chedraui", '"Chedraui"'),
     "CUERVO.MX": ("Becle (José Cuervo)", '"Becle" OR "José Cuervo"'),
     "FEMSAUBD.MX": ("FEMSA", '"FEMSA" -"Coca-Cola FEMSA"'),
-    "FUNO11.MX": ("Fibra Uno", '"Fibra Uno" OR "FUNO"'),
+    "FUNO11.MX": ("Fibra Uno", '"Fibra Uno" OR FUNO11'),
     "GAPB.MX": ("GAP", '"Grupo Aeroportuario del Pacífico"'),
     "GCARSOA1.MX": ("Grupo Carso", '"Grupo Carso"'),
     "GCC.MX": ("GCC", '"GCC" cemento OR "Grupo Cementos de Chihuahua"'),
