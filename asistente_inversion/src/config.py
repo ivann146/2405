@@ -100,3 +100,10 @@ MACRO_PESO_TENDENCIA = 0.01   # cambio de 1% en 20 días del dólar = el peso ti
 ML_HORIZONTE = 5              # días hábiles: predice si la acción le gana al IPC en la próxima semana
 ML_PROB_MINIMA = 0.55         # solo compra si el modelo da al menos 55% de probabilidad
 ML_DIAS_REBALANCEO = 5        # el modelo vuelve a entrenar y decidir cada 5 días hábiles
+
+# --- Revisión cada hora con la Bolsa abierta (reglas de emergencia, solo cartera de la IA) ---
+STOP_DIA = -0.05            # vender si una acción cae más de 5% en el día
+STOP_COMPRA = -0.08         # vender si cae más de 8% desde su costo promedio de compra
+URGENTE_CONFIANZA = 0.7     # noticias ±2 con al menos esta confianza se atienden de inmediato
+URGENTE_HORAS = 3           # solo noticias publicadas en las últimas 3 horas cuentan como urgentes
+DIAS_BLOQUEO = 5            # tras una venta de emergencia, no recomprar esa emisora en 5 días

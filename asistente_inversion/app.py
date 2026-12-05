@@ -154,6 +154,15 @@ if pagina == "🏠 Panel principal":
         col.metric(nom, f"${hoy:,.0f}", f"{hoy / ayer - 1:+.2%} hoy")
         col.caption(f"Total: **{hoy / C.CAPITAL_INICIAL - 1:+.2%}**")
 
+    if not OPS.empty:
+        urgentes = OPS[(OPS["fecha"] == OPS["fecha"].max()) & OPS["motivo"].astype(str).str.startswith("⚡")]
+        if not urgentes.empty:
+            st.subheader(f"⚡ Movimientos de emergencia del {urgentes['fecha'].iloc[0]}")
+            for _, o in urgentes.iterrows():
+                icono = "🔴" if o["tipo"] == "VENTA" else "🟢"
+                st.warning(f"{icono} **{o['tipo'].title()}** de {int(o['acciones']):,} acciones de "
+                           f"**{nombre(o['ticker'])}** a ${float(o['precio']):,.2f}: {o['motivo']}")
+
     st.subheader("🏁 La carrera: ¿quién va ganando?")
     if len(cv) <= 3:
         st.info(f"📅 Llevamos {len(cv) - 1} día(s) de simulación. La gráfica se irá llenando con cada día hábil.")

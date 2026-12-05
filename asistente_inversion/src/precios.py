@@ -48,3 +48,22 @@ def futuros_noche(ticker="ES=F"):
 def ultimo_precio(cierres):
     """Precios del último día con datos, ignorando emisoras sin precio."""
     return cierres.iloc[-1].dropna()
+
+
+def precios_intradia(tickers, zona="America/Mexico_City"):
+    """Último precio de HOY (barras de 15 minutos, con ~15 min de retraso en Yahoo).
+
+    Regresa (precios {ticker: precio}, hora de la última barra) o ({}, None) si hoy no hay datos
+    (Bolsa cerrada, día festivo).
+    """
+    d = yf.download(list(tickers), period="2d", interval="15m", progress=False, auto_adjust=True)
+    if d.empty:
+        return {}, None
+    cierres = d["Close"] if isinstance(d.columns, pd.MultiIndex) else d[["Close"]]
+    cierres.index = cierres.index.tz_convert(zona)
+    hoy = pd.Timestamp.now(tz=zona).date()
+    cierres = cierres[cierres.index.date == hoy]
+    if cierres.dropna(how="all").empty:
+        return {}, None
+    ultimos = cierres.ffill().iloc[-1].dropna()
+    return {t: float(p) for t, p in ultimos.items()}, cierres.dropna(how="all").index[-1]

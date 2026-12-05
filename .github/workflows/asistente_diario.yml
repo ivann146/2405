@@ -5,15 +5,18 @@ on:
     # Mañana: de lunes a viernes a las 7:17 hora de la Ciudad de México (13:17 UTC),
     # antes de que abra la Bolsa Mexicana (8:30). Deja órdenes para la apertura.
     - cron: "17 13 * * 1-5"
+    # Cada hora con la Bolsa abierta: de 9:37 a 14:37 hora de la Ciudad de México.
+    # Ejecuta las órdenes de la mañana y aplica las reglas de emergencia (stop-loss, noticias urgentes).
+    - cron: "37 15-20 * * 1-5"
     # Cierre: de lunes a viernes a las 17:17 hora de la Ciudad de México (23:17 UTC),
     # después del cierre de la Bolsa Mexicana (15:00).
     - cron: "17 23 * * 1-5"
   workflow_dispatch:      # permite correrlo a mano desde la pestaña "Actions"
     inputs:
       modo:
-        description: "Corrida de la mañana (antes de abrir) o del cierre"
+        description: "Corrida de la mañana (antes de abrir), cada hora (Bolsa abierta) o del cierre"
         type: choice
-        options: [cierre, manana]
+        options: [cierre, manana, hora]
         default: cierre
 
 permissions:
@@ -32,7 +35,7 @@ jobs:
         working-directory: asistente_inversion
     env:
       MODELO: qwen2.5:3b
-      MODO: ${{ github.event.schedule == '17 13 * * 1-5' && 'manana' || inputs.modo || 'cierre' }}
+      MODO: ${{ github.event.schedule == '17 13 * * 1-5' && 'manana' || github.event.schedule == '37 15-20 * * 1-5' && 'hora' || inputs.modo || 'cierre' }}
     steps:
       - uses: actions/checkout@v4
 

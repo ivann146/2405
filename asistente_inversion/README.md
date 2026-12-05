@@ -34,9 +34,25 @@ Cada día hábil, después del cierre de la Bolsa:
 |---|---|
 | 🌅 **7:17**, antes de que abra la Bolsa | Lee y califica las noticias de la noche. La cartera de la IA y la de Wall Street + macro dejan **órdenes pendientes** (todavía no existe el precio del día). Solo cuentan noticias publicadas antes de las 8:30, aunque la corrida se retrase. Reporte: `reportes/manana_AAAA-MM-DD.md`. |
 | 🔔 **8:30** | Abre la Bolsa. |
+| ⚡ **9:37 a 14:37, cada hora** | Ejecuta las órdenes de la mañana al **precio de apertura**, lee noticias nuevas y aplica las **reglas de emergencia** de la cartera de la IA (ver abajo). Bitácora: `reportes/intradia_AAAA-MM-DD.md`. |
 | 🌆 **17:17**, después del cierre | 1) Ejecuta las órdenes de la mañana con el **precio de apertura real** del día (motivo marcado con 🌅). 2) Lee las noticias del día. 3) La IA, los controles y el machine learning deciden y operan con el **precio de cierre**. |
 
 `macro` solo decide en la mañana (mira a Wall Street antes de abrir). `ml` se reentrena y decide cada 5 días hábiles en la tarde. Los controles (`momentum` e `indice`) operan en la tarde.
+
+### ⚡ Reglas de emergencia (solo la cartera de la IA)
+
+Los precios cambian todo el día. Para no esperar hasta la tarde cuando algo grave pasa, cada hora con la Bolsa abierta:
+
+| Regla | Qué hace |
+|---|---|
+| 🚨 Noticia urgente muy negativa (−2, confianza ≥ 0.7, últimas 3 h) de una acción que tiene | **Vende** de inmediato |
+| 🛑 Stop-loss del día: la acción cae más de **5%** respecto al cierre de ayer | **Vende** |
+| 🛑 Stop-loss de compra: cae más de **8%** respecto a lo que pagó | **Vende** |
+| 💥 Noticia urgente muy positiva (+2, confianza ≥ 0.7) y la puntuación de noticias pasa el umbral | **Compra** con el efectivo libre |
+
+Tras una venta de emergencia, la IA no puede recomprar esa emisora durante 5 días (`estado/bloqueos.json`), para no vender y comprar en círculos. Estas operaciones se marcan con ⚡ y la hora.
+
+**Límites honestos:** Yahoo da los precios de la BMV con ~15 minutos de retraso y GitHub puede retrasar las corridas varios minutos. Ante una noticia fuerte el precio se mueve en segundos, así que estas reglas **no** sirven para ganarle en velocidad al mercado, sino para **limitar pérdidas**. Como solo la cartera de la IA las usa, la comparación con las demás dirá si ayudan o estorban.
 
 ### Las 5 carteras compiten (cada una con $1,000,000 ficticios)
 
@@ -161,6 +177,7 @@ python src/ejecutar_dia.py --modo manana
 - El modelo de 3B parámetros es pequeño: entiende bien el español, pero a veces se equivoca. El reporte muestra su razonamiento para que lo puedas revisar.
 - Las operaciones usan el **precio de cierre del día**; en la vida real habría pequeñas diferencias de precio.
 - La lista de emisoras se debe **revisar contra la composición oficial del IPC**, que cambia con el tiempo.
+- Las reglas de emergencia no se pueden simular hacia atrás (no hay historia gratuita de precios cada 15 minutos), así que solo se ven en los datos reales.
 - El laboratorio de la interfaz y los datos de ejemplo simulan solo la revisión de la tarde, no la de la mañana (en los datos de ejemplo, la cartera macro usa el S&P 500 del día en lugar de los futuros de la noche).
 - Las carteras `macro` y `ml` se agregaron después: en los datos reales empiezan en una fecha posterior a las demás.
 - Pocas semanas de resultados no prueban nada: hacen falta **varios meses** para saber si la IA realmente agrega valor.

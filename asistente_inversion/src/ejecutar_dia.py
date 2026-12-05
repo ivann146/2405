@@ -31,18 +31,20 @@ import pandas as pd
 import config as C
 from analizador import AnalizadorOllama, AnalizadorReglas, crear_analizador
 from cartera import Cartera
-from estrategias import (estrategia_indice, estrategia_momentum, estrategia_noticias,
+from estrategias import (_a_fecha, estrategia_indice, estrategia_momentum, estrategia_noticias,
                          puntuacion_noticias)
 from noticias import buscar_noticias
 from macro import estrategia_macro, senales_macro
 from ml import entrenar_y_predecir, estrategia_ml
-from precios import descargar, futuros_noche
+from metricas import costo_promedio
+from precios import descargar, futuros_noche, precios_intradia
 
 ARCH_EVAL = C.DIR_DATOS / "evaluaciones.csv"
 ARCH_OPS = C.DIR_DATOS / "operaciones.csv"
 ARCH_HIST = C.DIR_DATOS / "historial.csv"
 ARCH_ORDENES = C.DIR_ESTADO / "ordenes_manana.json"
 ARCH_ML = C.DIR_ESTADO / "ml_estado.json"
+ARCH_BLOQUEOS = C.DIR_ESTADO / "bloqueos.json"
 CAMPOS_OPS = ["fecha", "cartera", "ticker", "tipo", "acciones", "precio", "monto", "comision", "motivo"]
 ZONA_MX = ZoneInfo("America/Mexico_City")
 CAMPOS_EVAL = ["id", "ticker", "fecha", "titulo", "fuente", "enlace",
@@ -147,7 +149,9 @@ def corrida_manana(emisoras, analizador, evaluaciones, nuevas):
     carteras = cargar_carteras()
     ordenes = {}
 
-    objetivo, motivos = estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones), list(emisoras))
+    bloqueos = leer_bloqueos(hoy)
+    objetivo, motivos = estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones),
+                                            [t for t in emisoras if t not in bloqueos])
     ordenes["noticias_ia"] = {"objetivo": objetivo, "motivos": motivos}
 
     # Cartera macro: precios de cierre de ayer + futuros del S&P 500 de la noche.
@@ -225,9 +229,122 @@ def decision_ml(carteras, cierres, validos, fecha_precio):
     return estrategia_ml(probs, validos), metricas, "El modelo se reentrenó hoy."
 
 
+# ---------------------------------------------------------------- revisión cada hora
+def leer_bloqueos(hoy):
+    """Emisoras que la IA no debe recomprar (vendidas por emergencia hace poco)."""
+    if not ARCH_BLOQUEOS.exists():
+        return {}
+    b = json.loads(ARCH_BLOQUEOS.read_text())
+    return {t: hasta for t, hasta in b.items() if hasta >= hoy}
+
+
+def reglas_emergencia(cartera, precios, cierre_ayer, costos, urgentes, puntos, bloqueos, hora):
+    """Decide ventas y compras urgentes de la cartera de la IA.
+
+    Regresa (objetivo {ticker: peso}, motivos, vendidas) o (None, {}, []) si no hay nada que hacer.
+    """
+    ventas, compras = {}, {}
+    for t in cartera.posiciones:
+        pr = precios.get(t)
+        if pr is None:
+            continue
+        cambio_dia = pr / cierre_ayer[t] - 1 if t in cierre_ayer else 0.0
+        cambio_compra = pr / costos[t] - 1 if t in costos else 0.0
+        malas = [e for e in urgentes if e["ticker"] == t and int(e["impacto"]) <= -2]
+        if malas:
+            ventas[t] = f"⚡ {hora} Noticia urgente muy negativa: {malas[0]['titulo'][:90]}"
+        elif cambio_dia <= C.STOP_DIA:
+            ventas[t] = f"⚡ {hora} Stop-loss: cayó {cambio_dia:+.1%} hoy"
+        elif cambio_compra <= C.STOP_COMPRA:
+            ventas[t] = f"⚡ {hora} Stop-loss: {cambio_compra:+.1%} desde la compra"
+
+    lugares = C.MAX_POSICIONES - (len(cartera.posiciones) - len(ventas))
+    for e in sorted(urgentes, key=lambda e: -float(e["confianza"])):
+        t = e["ticker"]
+        if (lugares > 0 and int(e["impacto"]) >= 2 and t in precios and t not in cartera.posiciones
+                and t not in bloqueos and t not in compras
+                and puntos.get(t, (0.0,))[0] >= C.UMBRAL_COMPRA):
+            compras[t] = f"⚡ {hora} Noticia urgente muy positiva: {e['titulo'][:90]}"
+            lugares -= 1
+
+    if not ventas and not compras:
+        return None, {}, []
+    objetivo = {t: w for t, w in cartera.pesos(precios).items() if t not in ventas}
+    libre = max(0.0, 1.0 - sum(objetivo.values()))
+    for t in compras:
+        objetivo[t] = min(C.PESO_MAXIMO, libre / len(compras))
+    return objetivo, {**ventas, **compras}, list(ventas)
+
+
+def corrida_hora(emisoras, evaluaciones, nuevas):
+    """Revisión con la Bolsa abierta: órdenes de la mañana y reglas de emergencia de la IA."""
+    ahora = datetime.now(ZONA_MX)
+    hoy = ahora.date().isoformat()
+    precios_ahora, hora_barra = precios_intradia(list(emisoras) + [C.INDICE])
+    if not precios_ahora:
+        print("   La Bolsa no tiene operaciones hoy (cerrada o día festivo).")
+        return
+    hora = f"{hora_barra:%H:%M}"
+    inicio = (date.today() - timedelta(days=20)).isoformat()
+    cierres, aperturas = descargar(list(emisoras) + [C.INDICE], inicio=inicio)
+    ayer = cierres[cierres.index.date < ahora.date()]
+    cierre_ayer = ayer.iloc[-1].dropna().to_dict() if not ayer.empty else {}
+    # Para valuar emisoras sin precio de hoy se usa su último cierre.
+    precios = pd.Series({**cierre_ayer, **precios_ahora})
+
+    carteras = cargar_carteras()
+    operaciones = []
+
+    # 1) Órdenes de la mañana: se ejecutan en cuanto exista el precio de apertura de hoy.
+    if ARCH_ORDENES.exists():
+        fecha_ord = json.loads(ARCH_ORDENES.read_text())["fecha"]
+        if fecha_ord != hoy or pd.Timestamp(hoy) in aperturas.index:
+            operaciones += ejecutar_ordenes_manana(carteras, aperturas, hoy)
+
+    # 2) Reglas de emergencia de la cartera de la IA.
+    limite = datetime.now(timezone.utc) - timedelta(hours=C.URGENTE_HORAS)
+    urgentes = [e for e in nuevas if e["ticker"] in emisoras and abs(int(e["impacto"])) >= 2
+                and float(e["confianza"]) >= C.URGENTE_CONFIANZA and _a_fecha(e["fecha"]) >= limite]
+    ops_previas = pd.DataFrame(leer_csv(ARCH_OPS))
+    costos = costo_promedio(ops_previas, "noticias_ia") if not ops_previas.empty else {}
+    bloqueos = leer_bloqueos(hoy)
+    puntos = puntuacion_noticias(evaluaciones)
+    ia = carteras["noticias_ia"]
+    objetivo, motivos, vendidas = reglas_emergencia(ia, precios, cierre_ayer, costos, urgentes, puntos,
+                                                    bloqueos, hora)
+    if objetivo is not None:
+        ops = ia.rebalancear(objetivo, precios, motivos)
+        operaciones += [{**o, "fecha": hoy} for o in ops]
+        hasta = (ahora.date() + timedelta(days=C.DIAS_BLOQUEO)).isoformat()
+        bloqueos.update({t: hasta for t in vendidas})
+        ARCH_BLOQUEOS.write_text(json.dumps(bloqueos, indent=2))
+
+    for nombre, cartera in carteras.items():
+        cartera.guardar(C.DIR_ESTADO / f"{nombre}.json")
+    anexar_csv(ARCH_OPS, operaciones, CAMPOS_OPS)
+
+    # 3) Bitácora del día.
+    ruta = C.DIR_REPORTES / f"intradia_{hoy}.md"
+    L = [] if ruta.exists() else [f"# ⚡ Revisiones con la Bolsa abierta: {hoy}", "",
+                                   "> ⚠️ Simulación con **dinero ficticio**. Precios con ~15 min de retraso.", ""]
+    L += [f"## {ahora:%H:%M} (precios de las {hora})", "",
+          f"Noticias nuevas: {len(nuevas)} · urgentes (±2, confianza ≥ {C.URGENTE_CONFIANZA}): {len(urgentes)}", ""]
+    for o in operaciones:
+        L.append(f"- **{o['cartera']}** {o['tipo']} {o['acciones']:,} {emisoras.get(o['ticker'], (o['ticker'],))[0]} "
+                 f"a ${o['precio']:,.2f}: {o['motivo']}")
+    if not operaciones:
+        L.append("Sin movimientos.")
+    for t in ia.posiciones:
+        if t in precios_ahora and t in cierre_ayer:
+            L.append(f"- {emisoras[t][0]}: {precios_ahora[t] / cierre_ayer[t] - 1:+.2%} hoy")
+    with ruta.open("a", encoding="utf-8") as f:
+        f.write("\n".join(L) + "\n\n")
+    print(f"   {len(operaciones)} operaciones. Bitácora: reportes/intradia_{hoy}.md")
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--modo", choices=["cierre", "manana"], default="cierre")
+    p.add_argument("--modo", choices=["cierre", "manana", "hora"], default="cierre")
     p.add_argument("--analizador", choices=["auto", "ollama", "reglas"], default="auto")
     p.add_argument("--limite", type=int, default=0, help="usar solo las primeras N emisoras (pruebas)")
     args = p.parse_args()
@@ -249,6 +366,10 @@ def main():
     if args.modo == "manana":
         print("3) Preparando órdenes para la apertura...")
         corrida_manana(emisoras, analizador, evaluaciones, nuevas)
+        return
+    if args.modo == "hora":
+        print("3) Revisión con la Bolsa abierta...")
+        corrida_hora(emisoras, evaluaciones, nuevas)
         return
 
     print("3) Descargando precios...")
@@ -272,7 +393,8 @@ def main():
     else:
         operaciones += ejecutar_ordenes_manana(carteras, aperturas, fecha_precio)
         objetivos = {
-            "noticias_ia": estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones), validos),
+            "noticias_ia": estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones),
+                                               [t for t in validos if t not in leer_bloqueos(fecha_precio)]),
             "momentum": estrategia_momentum(cierres[validos], validos),
             "indice": estrategia_indice(validos),
             # "macro" decide solo en la mañana; en la tarde conserva lo que tiene.
