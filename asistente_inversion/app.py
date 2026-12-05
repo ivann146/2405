@@ -45,6 +45,8 @@ DESCRIPCION = {
 }
 ORDEN_CARTERAS = ["noticias_ia", "macro", "ml", "ml_noticias", "momentum", "indice"]
 ZONA_MX = "America/Mexico_City"
+# Cuadro al pasar el mouse: un renglón por cartera ("Nombre: $1,234,567") para que quepan todas.
+HOVER_CARTERA = "%{fullData.name}: <b>$%{y:,.0f}</b><extra></extra>"
 FUENTES_DATOS = {"Datos reales": C.RAIZ, "Datos de ejemplo": C.RAIZ / "demo"}
 
 
@@ -189,7 +191,8 @@ if pagina == "🏠 Panel principal":
     fig = px.line(cv, x=cv.index, y=cv.columns, color_discrete_map=COLORES, markers=len(cv) <= 30,
                   labels={"value": "Valor (MXN)", "x": "", "variable": ""})
     fig.add_hline(y=C.CAPITAL_INICIAL, line_dash="dot", line_color="gray", annotation_text="capital inicial")
-    fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.1, title=None), height=430,
+    fig.update_traces(hovertemplate=HOVER_CARTERA)
+    fig.update_layout(hovermode="x unified", hoverlabel=dict(namelength=-1), legend=dict(orientation="h", y=1.1, title=None), height=430,
                       xaxis_title=None)
     fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(cv) <= 15 else None)
     st.plotly_chart(fig, width="stretch")
@@ -494,7 +497,8 @@ elif pagina == "🧠🤖 ML vs. noticias":
         fig = px.line(cv, x=cv.index, y=cv.columns, color_discrete_map=COLORES, markers=len(cv) <= 30,
                       labels={"value": "Valor (MXN)", "x": "", "variable": ""})
         fig.add_hline(y=C.CAPITAL_INICIAL, line_dash="dot", line_color="gray")
-        fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.1, title=None), height=420,
+        fig.update_traces(hovertemplate=HOVER_CARTERA)
+        fig.update_layout(hovermode="x unified", hoverlabel=dict(namelength=-1), legend=dict(orientation="h", y=1.1, title=None), height=420,
                           xaxis_title=None)
         fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(cv) <= 15 else None)
         st.plotly_chart(fig, width="stretch")
@@ -606,7 +610,8 @@ elif pagina == "⚙️ Laboratorio":
             fig = px.line(comp, markers=len(comp) <= 30,
                           labels={"value": "Valor (MXN)", "index": "", "variable": ""},
                           color_discrete_sequence=["#16a34a", "#7c3aed", "#94a3b8"])
-            fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.1), height=420)
+            fig.update_traces(hovertemplate=HOVER_CARTERA)
+            fig.update_layout(hovermode="x unified", hoverlabel=dict(namelength=-1), legend=dict(orientation="h", y=1.1), height=420)
             fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(comp) <= 15 else None)
             st.plotly_chart(fig, width="stretch")
             n_ops = len(o[o["cartera"] == "noticias_ia"]) if not o.empty else 0
