@@ -16,12 +16,13 @@ from estrategias import (Parametros, _a_fecha, estrategia_indice, estrategia_mom
                          estrategia_noticias, puntuacion_noticias)
 from macro import estrategia_macro, senales_macro
 
-NOMBRES_CARTERAS = ("noticias_ia", "momentum", "indice", "macro", "ml")
+NOMBRES_CARTERAS = ("noticias_ia", "momentum", "indice", "macro", "ml", "ml_noticias")
 HORA_CIERRE_UTC = 21  # la BMV cierra a las 15:00 de la Ciudad de México (UTC-6)
 
 
 def simular(evaluaciones, cierres, tickers, inicio=None, p=None,
-            capital=C.CAPITAL_INICIAL, comision=C.COMISION, indice=C.INDICE, carteras=NOMBRES_CARTERAS):
+            capital=C.CAPITAL_INICIAL, comision=C.COMISION, indice=C.INDICE, carteras=NOMBRES_CARTERAS,
+            registro_probs=None):
     """Simula las carteras indicadas desde `inicio` hasta la última fecha de `cierres`.
 
     "macro" usa el S&P 500 del día en lugar de los futuros de la noche (aproximación).
@@ -38,7 +39,7 @@ def simular(evaluaciones, cierres, tickers, inicio=None, p=None,
     validos_todos = [t for t in tickers if t in cierres.columns]
     nombres = carteras
     carteras = {n: Cartera(n, capital, comision) for n in nombres}
-    dia_ml = 0
+    dia_ml, probs = 0, {}
     historial, operaciones = [], []
 
     fechas = cierres.index if inicio is None else cierres.index[cierres.index >= pd.Timestamp(inicio)]
@@ -64,12 +65,18 @@ def simular(evaluaciones, cierres, tickers, inicio=None, p=None,
             todo = cierres.loc[:fecha]
             obj, mot, _ = estrategia_macro(todo, validos, senales_macro(todo), p.max_posiciones)
             objetivos["macro"] = (obj, mot)
-        if "ml" in carteras:
+        if "ml" in carteras or "ml_noticias" in carteras:
+            from ml import entrenar_y_predecir, estrategia_ml, estrategia_ml_noticias  # scikit-learn solo si se usa
             if dia_ml % C.ML_DIAS_REBALANCEO == 0:
-                from ml import entrenar_y_predecir, estrategia_ml  # scikit-learn solo si se usa
                 probs, _ = entrenar_y_predecir(cierres.loc[:fecha], validos, evaluar=False)
-                if probs:
+                if probs and "ml" in carteras:
                     objetivos["ml"] = estrategia_ml(probs, validos, p.max_posiciones)
+                if probs and registro_probs is not None:
+                    registro_probs += [{"fecha": pd.Timestamp(fecha).date().isoformat(), "ticker": t, "prob": v}
+                                       for t, v in probs.items()]
+            if probs and "ml_noticias" in carteras:  # el bono de noticias se actualiza todos los días
+                obj, mot, _ = estrategia_ml_noticias(probs, puntos, validos, p.max_posiciones)
+                objetivos["ml_noticias"] = (obj, mot)
             dia_ml += 1
         f = pd.Timestamp(fecha).date().isoformat()
         for nombre, cartera in carteras.items():

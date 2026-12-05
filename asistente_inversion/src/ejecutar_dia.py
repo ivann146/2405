@@ -35,7 +35,7 @@ from estrategias import (_a_fecha, estrategia_indice, estrategia_momentum, estra
                          puntuacion_noticias)
 from noticias import buscar_noticias
 from macro import estrategia_macro, senales_macro
-from ml import entrenar_y_predecir, estrategia_ml
+from ml import entrenar_y_predecir, estrategia_ml, estrategia_ml_noticias
 from metricas import costo_promedio
 from precios import descargar, futuros_noche, precios_intradia
 
@@ -56,6 +56,7 @@ CARTERAS = {
     "indice": "Control: todas las emisoras por igual (como el IPC)",
     "macro": "Wall Street + macro (peso, futuros del S&P, VIX)",
     "ml": "Machine learning (probabilidad de ganarle al IPC)",
+    "ml_noticias": "Machine learning + noticias (bono de 3 pts y veto)",
 }
 
 
@@ -227,6 +228,15 @@ def decision_ml(carteras, cierres, validos, fecha_precio):
                [{"fecha": fecha_precio, "ticker": t, "prob": p} for t, p in probs.items()],
                ["fecha", "ticker", "prob"])
     return estrategia_ml(probs, validos), metricas, "El modelo se reentrenó hoy."
+
+
+def ultimas_probabilidades():
+    """Probabilidades del último entrenamiento del modelo ({ticker: prob}, fecha)."""
+    filas = leer_csv(C.DIR_DATOS / "ml_probabilidades.csv")
+    if not filas:
+        return {}, None
+    ultima = max(f["fecha"] for f in filas)
+    return {f["ticker"]: float(f["prob"]) for f in filas if f["fecha"] == ultima}, ultima
 
 
 # ---------------------------------------------------------------- revisión cada hora
@@ -402,6 +412,14 @@ def main():
         ml_obj, ml_met, notas["ml"] = decision_ml(carteras, cierres, validos, fecha_precio)
         if ml_obj is not None:
             objetivos["ml"] = ml_obj
+        # ML + noticias: usa las probabilidades del último entrenamiento y las noticias de HOY,
+        # así que puede cambiar todos los días aunque el modelo solo se reentrene cada 5.
+        probs, fecha_probs = ultimas_probabilidades()
+        if probs:
+            obj_mn, mot_mn, _ = estrategia_ml_noticias(probs, puntos, validos)
+            objetivos["ml_noticias"] = (obj_mn, mot_mn)
+            notas["ml_noticias"] = (f"Probabilidades del modelo del {fecha_probs} + noticias de hoy "
+                                    f"({len(obj_mn)} emisoras pasan el {C.ML_PROB_MINIMA:.0%}).")
         if ml_met and "auc" in ml_met:
             notas["ml"] += (f" Prueba fuera de muestra desde {ml_met['prueba_desde']}: AUC {ml_met['auc']:.2f}, "
                             f"exactitud {ml_met['exactitud']:.0%} (azar ≈ 50%).")

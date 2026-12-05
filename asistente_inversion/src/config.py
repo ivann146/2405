@@ -107,3 +107,7 @@ STOP_COMPRA = -0.08         # vender si cae más de 8% desde su costo promedio d
 URGENTE_CONFIANZA = 0.7     # noticias ±2 con al menos esta confianza se atienden de inmediato
 URGENTE_HORAS = 3           # solo noticias publicadas en las últimas 3 horas cuentan como urgentes
 DIAS_BLOQUEO = 5            # tras una venta de emergencia, no recomprar esa emisora en 5 días
+
+# --- Cartera "Machine learning + noticias" (pesos fijados de antemano; NO ajustarlos según resultados) ---
+ML_BONO_NOTICIAS = 0.03     # cada punto de noticias (escala -2..+2) suma/resta 3 puntos a la probabilidad
+ML_VETO_NOTICIAS = -1.0     # con noticias de -1 o menos no se compra, diga lo que diga el modelo

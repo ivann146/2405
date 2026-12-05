@@ -54,13 +54,14 @@ Tras una venta de emergencia, la IA no puede recomprar esa emisora durante 5 dí
 
 **Límites honestos:** Yahoo da los precios de la BMV con ~15 minutos de retraso y GitHub puede retrasar las corridas varios minutos. Ante una noticia fuerte el precio se mueve en segundos, así que estas reglas **no** sirven para ganarle en velocidad al mercado, sino para **limitar pérdidas**. Como solo la cartera de la IA las usa, la comparación con las demás dirá si ayudan o estorban.
 
-### Las 5 carteras compiten (cada una con $1,000,000 ficticios)
+### Las 6 carteras compiten (cada una con $1,000,000 ficticios)
 
 | Cartera | Qué hace | Para qué |
 |---|---|---|
 | `noticias_ia` | Decide con las noticias analizadas por la IA | **La estrategia principal** |
 | `macro` | 🌎 **Wall Street + macro**: futuros del S&P 500 en la noche, VIX (miedo) y tendencia del dólar | Ver si la economía y EE.UU. ayudan a pronosticar |
 | `ml` | 🧠 **Machine learning**: un modelo entrenado con 3 años de precios estima la probabilidad de que cada acción le gane al IPC en 5 días | Ver si los patrones de precios sirven |
+| `ml_noticias` | 🧠🤖 **Machine learning + noticias**: la probabilidad del modelo + 3 puntos por cada punto de noticias, con veto | Ver si las noticias le agregan algo al modelo |
 | `momentum` | Compra lo que más subió en 60 días, sin leer noticias | Control: ¿las noticias aportan algo? |
 | `indice` | Compra todas las emisoras por igual | Control: ¿alguien le gana al mercado? |
 
@@ -76,6 +77,7 @@ Si con el tiempo una estrategia no le gana a `indice`, no está ayudando.
 
 - Modelo: *Gradient Boosting* de scikit-learn. Variables: rendimientos de 1, 5, 20 y 60 días, volatilidad, RSI, distancia a los promedios de 50 y 200 días, si es exportadora, y del mercado: IPC, S&P 500, dólar y VIX.
 - Compra hasta 6 emisoras con probabilidad ≥ 55%, con pesos iguales (el resto queda en efectivo).
+- **Machine learning + noticias** (`ml_noticias`): probabilidad final = probabilidad del modelo + **0.03 × puntuación de noticias** (la puntuación va de −2 a +2, así que mueve hasta ±6 puntos). Si las noticias son de **−1 o menos**, no compra (veto). Usa las probabilidades del último entrenamiento y las noticias de cada día, así que puede cambiar diario. Los pesos se fijaron **antes** de ver resultados y no se deben ajustar según cómo le vaya (sería engañarse). La pestaña *🧠🤖 ML vs. noticias* de la interfaz compara las tres versiones y muestra quién tuvo razón cuando no estaban de acuerdo.
 - **Honestidad:** cada vez que se reentrena, se evalúa con los últimos 6 meses que **no vio** al entrenar. Esas métricas se guardan en `datos/ml_metricas.csv` y se ven en la interfaz (*¿La IA acierta?*). En la primera prueba dio **~50% de exactitud (como el azar)**: predecir la bolsa con precios es muy difícil, y por eso compite contra los controles.
 
 ## Estructura

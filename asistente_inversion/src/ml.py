@@ -125,3 +125,27 @@ def estrategia_ml(probs, tickers_validos, max_posiciones=C.MAX_POSICIONES):
     peso = min(C.PESO_MAXIMO, 1.0 / len(candidatas))
     return ({t: peso for t, _ in candidatas},
             {t: f"Prob. de ganarle al IPC en {C.ML_HORIZONTE} días: {p:.0%}" for t, p in candidatas})
+
+
+def estrategia_ml_noticias(probs, puntos, tickers_validos, max_posiciones=C.MAX_POSICIONES):
+    """Probabilidad del modelo + bono de noticias, con veto a las noticias muy negativas.
+
+    probabilidad final = probabilidad del modelo + ML_BONO_NOTICIAS x puntuación de noticias
+    Regresa (objetivo, motivos, tabla) donde tabla tiene el detalle de cada emisora.
+    """
+    tabla = []
+    for t, p in probs.items():
+        if t not in tickers_validos:
+            continue
+        noticias = puntos.get(t, (0.0, []))[0]
+        final = p + C.ML_BONO_NOTICIAS * noticias
+        veto = noticias <= C.ML_VETO_NOTICIAS
+        tabla.append({"ticker": t, "prob_modelo": p, "noticias": noticias, "prob_final": final,
+                      "veto": veto, "compra": (final >= C.ML_PROB_MINIMA) and not veto})
+    candidatas = sorted((f for f in tabla if f["compra"]), key=lambda f: -f["prob_final"])[:max_posiciones]
+    if not candidatas:
+        return {}, {}, tabla
+    peso = min(C.PESO_MAXIMO, 1.0 / len(candidatas))
+    motivos = {f["ticker"]: f"Modelo {f['prob_modelo']:.1%} {'+' if f['noticias'] >= 0 else '−'} noticias "
+                            f"{abs(f['noticias']):.2f} × 3 pts = {f['prob_final']:.1%}" for f in candidatas}
+    return {f["ticker"]: peso for f in candidatas}, motivos, tabla

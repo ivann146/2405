@@ -22,9 +22,11 @@ from simulacion import simular  # noqa: E402
 st.set_page_config(page_title="Asistente de inversión IA", page_icon="📈", layout="wide")
 
 NOMBRES_CARTERA = {"noticias_ia": "🤖 IA con noticias", "macro": "🌎 Wall Street + macro",
-                   "ml": "🧠 Machine learning", "momentum": "📈 Momentum (sin noticias)",
+                   "ml": "🧠 Machine learning", "ml_noticias": "🧠🤖 Machine learning + noticias",
+                   "momentum": "📈 Momentum (sin noticias)",
                    "indice": "🧺 Índice (todas por igual)", "IPC": "🇲🇽 IPC (referencia)"}
 COLORES = {"🤖 IA con noticias": "#7c3aed", "🌎 Wall Street + macro": "#16a34a", "🧠 Machine learning": "#ec4899",
+           "🧠🤖 Machine learning + noticias": "#ea580c",
            "📈 Momentum (sin noticias)": "#0ea5e9", "🧺 Índice (todas por igual)": "#94a3b8",
            "🇲🇽 IPC (referencia)": "#f59e0b"}
 DESCRIPCION = {
@@ -35,10 +37,13 @@ DESCRIPCION = {
     "ml": f"Un modelo de machine learning entrenado con {C.ANIOS_HISTORIA} años de precios estima la probabilidad "
           f"de que cada acción le gane al IPC en {C.ML_HORIZONTE} días. Compra las más probables (≥ "
           f"{C.ML_PROB_MINIMA:.0%}) y se reentrena cada {C.ML_DIAS_REBALANCEO} días hábiles.",
+    "ml_noticias": f"La probabilidad del modelo de machine learning más un bono de noticias: cada punto de "
+                   f"noticias (escala −2 a +2) suma o resta {C.ML_BONO_NOTICIAS * 100:.0f} puntos. Con noticias de "
+                   f"{C.ML_VETO_NOTICIAS:+.0f} o menos no compra (veto). Pesos fijados de antemano.",
     "momentum": f"Control sin noticias: compra las que más subieron en {60} días.",
     "indice": "Control: todas las emisoras por igual, como comprar el IPC.",
 }
-ORDEN_CARTERAS = ["noticias_ia", "macro", "ml", "momentum", "indice"]
+ORDEN_CARTERAS = ["noticias_ia", "macro", "ml", "ml_noticias", "momentum", "indice"]
 FUENTES_DATOS = {"Datos reales": C.RAIZ, "Datos de ejemplo": C.RAIZ / "demo"}
 
 
@@ -93,7 +98,8 @@ HIST = D["historial"]
 OPS = D["operaciones"]
 
 pagina = st.sidebar.radio("Sección", ["🏠 Panel principal", "📰 Termómetro de noticias", "💼 Cartera",
-                                       "🔁 Operaciones", "🎯 ¿La IA acierta?", "⚙️ Laboratorio"])
+                                       "🔁 Operaciones", "🎯 ¿La IA acierta?", "🧠🤖 ML vs. noticias",
+                                       "⚙️ Laboratorio"])
 st.sidebar.divider()
 if fuente == "Datos de ejemplo":
     st.sidebar.warning("**Datos de ejemplo:** precios reales, pero **noticias inventadas** que a propósito "
@@ -436,7 +442,108 @@ elif pagina == "🎯 ¿La IA acierta?":
                    "por unidad de riesgo (más alto es mejor; aquí sin restar la tasa libre de riesgo).")
 
 
-# ================================================================ 6. LABORATORIO
+# ================================================================ 6. ML VS. NOTICIAS
+elif pagina == "🧠🤖 ML vs. noticias":
+    from ml import estrategia_ml_noticias
+    st.title("🧠🤖 Machine learning vs. noticias vs. las dos juntas")
+    st.caption(f"¿Las noticias le agregan algo al modelo? La cartera combinada suma a la probabilidad del modelo "
+               f"**{C.ML_BONO_NOTICIAS * 100:.0f} puntos por cada punto de noticias** y no compra si las noticias "
+               f"son de **{C.ML_VETO_NOTICIAS:+.0f} o menos**.")
+    if fuente == "Datos de ejemplo":
+        st.warning("En los datos de ejemplo las noticias son inventadas y \"adivinan\" el futuro: aquí las carteras "
+                   "con noticias siempre se verán mejor. Solo los datos reales dicen la verdad.")
+
+    tres = [NOMBRES_CARTERA[k] for k in ("noticias_ia", "ml", "ml_noticias", "IPC")]
+    cv = curva_con_ipc()
+    cv = cv[[c for c in tres if c in cv.columns]]
+    if cv.shape[1] <= 1:
+        st.info("Las carteras de machine learning todavía no tienen historia. Aparecerán después de la próxima "
+                "corrida de la tarde.")
+    else:
+        fig = px.line(cv, x=cv.index, y=cv.columns, color_discrete_map=COLORES, markers=len(cv) <= 30,
+                      labels={"value": "Valor (MXN)", "x": "", "variable": ""})
+        fig.add_hline(y=C.CAPITAL_INICIAL, line_dash="dot", line_color="gray")
+        fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.1, title=None), height=420,
+                          xaxis_title=None)
+        fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(cv) <= 15 else None)
+        st.plotly_chart(fig, width="stretch")
+        r = riesgo(cv)
+        if not r.empty:
+            inv = {v: k for k, v in NOMBRES_CARTERA.items()}
+            r["operaciones"] = [str(int((OPS["cartera"] == inv[c]).sum())) if not OPS.empty and c in inv
+                                and inv[c] != "IPC" else "-" for c in r.index]
+            st.dataframe(r, width="stretch", column_config={
+                "cartera": "Cartera", "operaciones": "Operaciones",
+                "rendimiento": st.column_config.NumberColumn("Rendimiento", format="percent"),
+                "rendimiento_anualizado": st.column_config.NumberColumn("Rend. anualizado", format="percent"),
+                "volatilidad_anual": st.column_config.NumberColumn("Volatilidad anual", format="percent"),
+                "peor_caida": st.column_config.NumberColumn("Peor caída", format="percent"),
+                "sharpe": st.column_config.NumberColumn("Sharpe", format="%.2f")})
+
+    pr = D["ml_probabilidades"]
+    if pr.empty:
+        st.info("El modelo todavía no ha hecho predicciones.")
+        st.stop()
+
+    st.subheader("📋 Lo que piensa cada una hoy")
+    ultima = pr["fecha"].max()
+    probs = dict(zip(pr.loc[pr["fecha"] == ultima, "ticker"], pr.loc[pr["fecha"] == ultima, "prob"]))
+    _, _, tabla = estrategia_ml_noticias(probs, PUNTOS, list(probs))
+    tabla = pd.DataFrame(tabla)
+    tabla["emisora"] = tabla["ticker"].map(nombre)
+    si_no = lambda b: "✅ compra" if b else "—"  # noqa: E731
+    tabla["🧠 ML"] = (tabla["prob_modelo"] >= C.ML_PROB_MINIMA).map(si_no)
+    tabla["🤖 Noticias"] = (tabla["noticias"] >= C.UMBRAL_COMPRA).map(si_no)
+    tabla["🧠🤖 Juntas"] = [("🚫 veto" if v else si_no(c)) for v, c in zip(tabla["veto"], tabla["compra"])]
+    tabla = tabla.sort_values("prob_final", ascending=False)
+    st.caption(f"Probabilidades del modelo del {ultima}; noticias al día de hoy.")
+    st.dataframe(tabla[["emisora", "prob_modelo", "noticias", "prob_final", "🧠 ML", "🤖 Noticias", "🧠🤖 Juntas"]],
+                 hide_index=True, width="stretch", height=420, column_config={
+                     "prob_modelo": st.column_config.NumberColumn("Prob. del modelo", format="percent"),
+                     "noticias": st.column_config.NumberColumn("Puntuación de noticias", format="%+.2f"),
+                     "prob_final": st.column_config.NumberColumn("Prob. con noticias", format="percent")})
+
+    st.subheader("⚖️ Cuando no estaban de acuerdo, ¿quién tuvo razón?")
+    st.caption(f"Para cada día en que el modelo hizo predicciones, se mira qué hizo cada acción en los "
+               f"{C.ML_HORIZONTE} días siguientes **contra el IPC**.")
+    filas = []
+    fechas_px = PRECIOS.index
+    for f, grupo in pr.groupby("fecha"):
+        pos = fechas_px.searchsorted(pd.Timestamp(f))
+        if pos >= len(fechas_px) or pos + C.ML_HORIZONTE >= len(fechas_px) or C.INDICE not in PRECIOS:
+            continue
+        corte = pd.Timestamp(f).tz_localize("UTC") + timedelta(hours=21)
+        pts = puntuacion_noticias(EVS, ahora=corte.to_pydatetime()) if EVS else {}
+        p0, p1 = PRECIOS.iloc[pos], PRECIOS.iloc[pos + C.ML_HORIZONTE]
+        ipc = p1[C.INDICE] / p0[C.INDICE] - 1
+        for t, prob in zip(grupo["ticker"], grupo["prob"]):
+            if t not in PRECIOS or pd.isna(p0[t]) or pd.isna(p1[t]):
+                continue
+            filas.append({"ml": prob >= C.ML_PROB_MINIMA, "nota": pts.get(t, (0.0, []))[0],
+                          "exceso": p1[t] / p0[t] - 1 - ipc})
+    if not filas:
+        st.info(f"Todavía no hay predicciones con {C.ML_HORIZONTE} días de resultados. Vuelve en una semana.")
+    else:
+        df = pd.DataFrame(filas)
+        grupos = {
+            "🧠🤖 Los dos a favor": df["ml"] & (df["nota"] >= C.UMBRAL_COMPRA),
+            "🧠 Solo el modelo a favor": df["ml"] & (df["nota"] < C.UMBRAL_COMPRA),
+            "🤖 Solo las noticias a favor": ~df["ml"] & (df["nota"] >= C.UMBRAL_COMPRA),
+            "⚔️ Modelo a favor, noticias en contra": df["ml"] & (df["nota"] <= C.ML_VETO_NOTICIAS),
+            "➖ Ninguno a favor (referencia)": ~df["ml"] & (df["nota"] < C.UMBRAL_COMPRA),
+        }
+        res = pd.DataFrame([{"situación": g, "casos": int(m.sum()),
+                             "rendimiento promedio vs. IPC": df.loc[m, "exceso"].mean() if m.any() else None,
+                             "% que le ganó al IPC": (df.loc[m, "exceso"] > 0).mean() if m.any() else None}
+                            for g, m in grupos.items()])
+        st.dataframe(res, hide_index=True, width="stretch", column_config={
+            "rendimiento promedio vs. IPC": st.column_config.NumberColumn(format="percent"),
+            "% que le ganó al IPC": st.column_config.NumberColumn(format="percent")})
+        st.caption("Si \"Los dos a favor\" le gana a \"Solo el modelo a favor\", las noticias están aportando. "
+                   "Con pocos casos, las diferencias pueden ser pura suerte.")
+
+
+# ================================================================ 7. LABORATORIO
 elif pagina == "⚙️ Laboratorio":
     st.title("⚙️ Laboratorio")
     tab1, tab2 = st.tabs(["🧪 ¿Y si cambio las reglas?", "🗞️ Analizar una noticia"])

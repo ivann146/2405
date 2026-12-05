@@ -1,9 +1,9 @@
 {
   "nombre": "ml",
-  "efectivo": 730239.5460461297,
+  "efectivo": 736248.4903884679,
   "comision": 0.0029,
   "posiciones": {
-    "VESTA.MX": 3643
+    "VESTA.MX": 3673
   },
-  "comisiones_pagadas": 24943.59349454288
+  "comisiones_pagadas": 25020.404645368766
 }

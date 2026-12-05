@@ -1,14 +1,14 @@
 {
   "nombre": "momentum",
-  "efectivo": 41.50788440453471,
+  "efectivo": 5.900018958898727,
   "comision": 0.0029,
   "posiciones": {
-    "ALSEA.MX": 2875,
-    "Q.MX": 912,
-    "GCARSOA1.MX": 839,
+    "ALSEA.MX": 2874,
+    "Q.MX": 854,
+    "GCARSOA1.MX": 932,
     "GAPB.MX": 381,
-    "CHDRAUIB.MX": 1463,
-    "BIMBOA.MX": 2130
+    "CHDRAUIB.MX": 1360,
+    "BIMBOA.MX": 2224
   },
-  "comisiones_pagadas": 61106.99148140171
+  "comisiones_pagadas": 61084.08166286468
 }

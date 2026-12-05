@@ -92,7 +92,9 @@ def main():
             evaluaciones.append(ev)
 
     print("Simulando las carteras día por día...")
-    historial, operaciones, carteras = simular(evaluaciones, cierres, tickers, inicio=inicio)
+    probs_historia = []
+    historial, operaciones, carteras = simular(evaluaciones, cierres, tickers, inicio=inicio,
+                                               registro_probs=probs_historia)
 
     datos, estado = DIR_DEMO / "datos", DIR_DEMO / "estado"
     datos.mkdir(parents=True, exist_ok=True)
@@ -106,8 +108,9 @@ def main():
     from ml import entrenar_y_predecir
     probs, metricas = entrenar_y_predecir(cierres, tickers)
     pd.DataFrame([metricas]).to_csv(datos / "ml_metricas.csv", index=False)
-    pd.DataFrame([{"fecha": metricas["fecha"], "ticker": t, "prob": p} for t, p in probs.items()]).to_csv(
-        datos / "ml_probabilidades.csv", index=False)
+    pd.DataFrame(probs_historia + [{"fecha": metricas["fecha"], "ticker": t, "prob": p}
+                                   for t, p in probs.items()]).drop_duplicates(["fecha", "ticker"], keep="last") \
+        .to_csv(datos / "ml_probabilidades.csv", index=False)
     for nombre, c in carteras.items():
         (estado / f"{nombre}.json").write_text(json.dumps(c.a_dict(), indent=2, ensure_ascii=False))
     print(f"Listo: {len(evaluaciones)} noticias inventadas, {len(operaciones)} operaciones, en {DIR_DEMO}")
