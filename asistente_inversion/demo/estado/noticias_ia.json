@@ -1,0 +1,14 @@
+{
+  "nombre": "noticias_ia",
+  "efectivo": 16831.87734980395,
+  "comision": 0.0029,
+  "posiciones": {
+    "ALSEA.MX": 3569,
+    "BIMBOA.MX": 3128,
+    "GRUMAB.MX": 770,
+    "PINFRA.MX": 603,
+    "ALPEKA.MX": 13879,
+    "RA.MX": 1451
+  },
+  "comisiones_pagadas": 27401.5652437707
+}

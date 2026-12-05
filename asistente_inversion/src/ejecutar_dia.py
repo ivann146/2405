@@ -95,6 +95,16 @@ def actualizar_noticias(emisoras, analizador):
     return todas, nuevas
 
 
+# ---------------------------------------------------------------- 3: precios
+def guardar_precios(cierres):
+    """Agrega los precios nuevos a datos/precios.csv (lo usa la interfaz gráfica)."""
+    ruta = C.DIR_DATOS / "precios.csv"
+    if ruta.exists():
+        previos = pd.read_csv(ruta, index_col=0, parse_dates=True)
+        cierres = cierres.combine_first(previos)
+    cierres.sort_index().round(4).to_csv(ruta)
+
+
 # ---------------------------------------------------------------- 4: carteras
 def cargar_carteras():
     C.DIR_ESTADO.mkdir(exist_ok=True)
@@ -128,6 +138,7 @@ def main():
     print("3) Descargando precios...")
     inicio = (date.today() - timedelta(days=200)).isoformat()
     cierres = descargar_precios(list(emisoras) + [C.INDICE], inicio=inicio)
+    guardar_precios(cierres)
     fecha_precio = cierres.index[-1].date().isoformat()
     precios = cierres.iloc[-1].dropna()
     validos = [t for t in emisoras if t in precios.index]

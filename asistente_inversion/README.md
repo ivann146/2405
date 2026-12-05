@@ -49,8 +49,13 @@ asistente_inversion/
 │   ├── estrategias.py   ← cómo se decide qué comprar
 │   ├── cartera.py       ← simulación de compras y ventas con comisiones
 │   ├── precios.py       ← precios de Yahoo Finance
-│   └── ejecutar_dia.py  ← corre todo el proceso
-├── datos/       ← noticias evaluadas, operaciones e historial (CSV)
+│   ├── ejecutar_dia.py  ← corre todo el proceso
+│   ├── simulacion.py    ← repite la simulación día por día (laboratorio y datos de ejemplo)
+│   ├── metricas.py      ← rendimiento, riesgo y % de aciertos
+│   └── generar_demo.py  ← crea datos de ejemplo
+├── app.py       ← interfaz gráfica (Streamlit)
+├── demo/        ← datos de ejemplo para la interfaz
+├── datos/       ← noticias evaluadas, operaciones, historial y precios (CSV)
 ├── estado/      ← lo que tiene cada cartera hoy (JSON)
 └── reportes/    ← reporte diario en Markdown
 ```
@@ -79,6 +84,36 @@ python src/ejecutar_dia.py --analizador reglas --limite 5
 ```
 
 Si tu computadora tiene más memoria, puedes usar un modelo más grande y preciso (por ejemplo `qwen2.5:7b`): cambia `OLLAMA_MODELO` en `src/config.py`.
+
+## 🖥️ Interfaz gráfica
+
+![Panel principal](docs/panel.png)
+
+```bash
+streamlit run app.py
+```
+
+Se abre en el navegador, en `http://localhost:8501`. Tiene 6 secciones:
+
+| Sección | Qué muestra |
+|---|---|
+| 🏠 **Panel principal** | Valor de cada cartera, la "carrera" entre carteras contra el IPC y el semáforo del ánimo del mercado |
+| 📰 **Termómetro de noticias** | Mapa de calor de las 36 emisoras (verde a rojo) y tabla de noticias con la calificación y la razón de la IA, con filtros |
+| 💼 **Cartera** | Qué tiene cada cartera (pastel y tabla con ganancia por acción) y **por qué la IA compró cada una** |
+| 🔁 **Operaciones** | Gráfica de precio con ▲ compras y ▼ ventas, e historial completo de operaciones |
+| 🎯 **¿La IA acierta?** | % de aciertos de la IA contra el IPC, aciertos por calificación, sus peores errores y el riesgo de cada cartera |
+| ⚙️ **Laboratorio** | Cambiar las reglas (umbrales, número de emisoras, comisión) y ver qué habría pasado, o escribir un titular para que la IA lo califique |
+
+![Termómetro de noticias](docs/termometro.png)
+
+### Datos de ejemplo
+Mientras se juntan datos reales, la interfaz puede mostrar **datos de ejemplo** (carpeta `demo/`). Para regenerarlos:
+
+```bash
+python src/generar_demo.py
+```
+
+Usan **precios reales**, pero **noticias inventadas** que a propósito "adivinan" el movimiento futuro de la acción el 58% de las veces. Sirven para ver cómo luce la interfaz; **sus resultados no prueban nada** sobre si la estrategia funciona. Cuando haya datos reales, la barra lateral deja elegir entre "Datos reales" y "Datos de ejemplo".
 
 ## Ejecución automática (GitHub Actions)
 
