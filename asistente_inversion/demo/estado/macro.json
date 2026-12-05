@@ -1,0 +1,14 @@
+{
+  "nombre": "macro",
+  "efectivo": 509534.1832130045,
+  "comision": 0.0029,
+  "posiciones": {
+    "BIMBOA.MX": 1135,
+    "OMAB.MX": 324,
+    "GRUMAB.MX": 279,
+    "ASURB.MX": 160,
+    "AMXB.MX": 3519,
+    "ALPEKA.MX": 5966
+  },
+  "comisiones_pagadas": 91423.2297232059
+}

@@ -34,12 +34,15 @@ from cartera import Cartera
 from estrategias import (estrategia_indice, estrategia_momentum, estrategia_noticias,
                          puntuacion_noticias)
 from noticias import buscar_noticias
-from precios import descargar
+from macro import estrategia_macro, senales_macro
+from ml import entrenar_y_predecir, estrategia_ml
+from precios import descargar, futuros_noche
 
 ARCH_EVAL = C.DIR_DATOS / "evaluaciones.csv"
 ARCH_OPS = C.DIR_DATOS / "operaciones.csv"
 ARCH_HIST = C.DIR_DATOS / "historial.csv"
 ARCH_ORDENES = C.DIR_ESTADO / "ordenes_manana.json"
+ARCH_ML = C.DIR_ESTADO / "ml_estado.json"
 CAMPOS_OPS = ["fecha", "cartera", "ticker", "tipo", "acciones", "precio", "monto", "comision", "motivo"]
 ZONA_MX = ZoneInfo("America/Mexico_City")
 CAMPOS_EVAL = ["id", "ticker", "fecha", "titulo", "fuente", "enlace",
@@ -49,6 +52,8 @@ CARTERAS = {
     "noticias_ia": "IA con noticias (estrategia principal)",
     "momentum": "Control: solo precios, sin noticias",
     "indice": "Control: todas las emisoras por igual (como el IPC)",
+    "macro": "Wall Street + macro (peso, futuros del S&P, VIX)",
+    "ml": "Machine learning (probabilidad de ganarle al IPC)",
 }
 
 
@@ -129,40 +134,58 @@ def cargar_carteras():
 
 
 def corrida_manana(emisoras, analizador, evaluaciones, nuevas):
-    """Deja órdenes pendientes para la cartera de la IA; se ejecutan al precio de apertura."""
+    """Deja órdenes pendientes para las carteras de la mañana (IA con noticias y macro).
+
+    Se ejecutan después, en la corrida de la tarde, con el precio de APERTURA del día.
+    """
     hoy_fecha = datetime.now(ZONA_MX).date()
     hoy = hoy_fecha.isoformat()
     # Solo cuentan noticias publicadas ANTES de la apertura (8:30), aunque la corrida se retrase:
     # así las órdenes que se ejecutan al precio de apertura nunca usan información posterior.
     apertura = datetime.combine(hoy_fecha, dtime(8, 30), tzinfo=ZONA_MX).astimezone(timezone.utc)
     puntos = puntuacion_noticias(evaluaciones, ahora=apertura)
-    ia = cargar_carteras()["noticias_ia"]
-    objetivo, motivos = estrategia_noticias(puntos, list(ia.posiciones), list(emisoras))
-    actuales = set(ia.posiciones)
-    cambios = set(objetivo) ^ actuales
-    ARCH_ORDENES.write_text(json.dumps({"fecha": hoy, "objetivo": objetivo, "motivos": motivos},
-                                       indent=2, ensure_ascii=False))
+    carteras = cargar_carteras()
+    ordenes = {}
+
+    objetivo, motivos = estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones), list(emisoras))
+    ordenes["noticias_ia"] = {"objetivo": objetivo, "motivos": motivos}
+
+    # Cartera macro: precios de cierre de ayer + futuros del S&P 500 de la noche.
+    inicio = (date.today() - timedelta(days=60)).isoformat()
+    cierres, _ = descargar(list(emisoras) + [C.INDICE] + C.TICKERS_MACRO, inicio=inicio)
+    senales = senales_macro(cierres, futuros=futuros_noche(C.FUTUROS_SP))
+    obj_m, mot_m, explicacion = estrategia_macro(cierres, list(emisoras), senales)
+    ordenes["macro"] = {"objetivo": obj_m, "motivos": mot_m}
+
+    ARCH_ORDENES.write_text(json.dumps({"fecha": hoy, "carteras": ordenes}, indent=2, ensure_ascii=False))
 
     L = [f"# 🌅 Revisión de la mañana: {hoy}", "",
          "> ⚠️ Simulación con **dinero ficticio**. No es una recomendación de inversión.", "",
          f"Analizador: `{analizador.nombre}` · Noticias nuevas desde ayer: {len(nuevas)}", "",
-         "## Órdenes para la apertura", ""]
-    if not cambios:
-        L.append("Sin cambios: la IA mantiene su cartera.")
-    for t in sorted(cambios, key=lambda t: emisoras.get(t, (t,))[0]):
-        accion = "COMPRAR" if t in objetivo else "VENDER"
-        L.append(f"- **{accion}** {emisoras.get(t, (t,))[0]}: {motivos.get(t, '')}")
-    L += ["", "Las órdenes se ejecutan con el **precio de apertura** del día y se registran en la corrida de la tarde.",
-          "", "## Noticias nuevas más importantes", ""]
+         "## Órdenes para la apertura", "",
+         "Se ejecutan con el **precio de apertura** del día y se registran en la corrida de la tarde.", ""]
+    for nombre, o in ordenes.items():
+        L += [f"### {CARTERAS[nombre]}", ""]
+        if nombre == "macro":
+            L += [f"*{explicacion}*", ""]
+        actuales = set(carteras[nombre].posiciones)
+        cambios = set(o["objetivo"]) ^ actuales
+        if not cambios:
+            L.append("Sin compras ni ventas (puede ajustar cantidades).")
+        for t in sorted(cambios, key=lambda t: emisoras.get(t, (t,))[0]):
+            accion = "COMPRAR" if t in o["objetivo"] else "VENDER"
+            L.append(f"- **{accion}** {emisoras.get(t, (t,))[0]}: {o['motivos'].get(t, 'ya no cumple la regla')}")
+        L.append("")
+    L += ["## Noticias nuevas más importantes", ""]
     for ev in sorted(nuevas, key=lambda e: -abs(int(e["impacto"])) * float(e["confianza"]))[:10]:
         if int(ev["impacto"]) != 0:
             L.append(f"- **[{int(ev['impacto']):+d}]** {emisoras.get(ev['ticker'], ('Mercado',))[0]}: "
                      f"{ev['titulo']}: {ev.get('razon', '')}")
     (C.DIR_REPORTES / f"manana_{hoy}.md").write_text("\n".join(L) + "\n", encoding="utf-8")
-    print(f"   {len(cambios)} órdenes pendientes guardadas para la apertura del {hoy}")
+    print(f"   Órdenes guardadas para la apertura del {hoy}. Macro: {explicacion}")
 
 
-def ejecutar_ordenes_manana(cartera, aperturas, fecha_precio):
+def ejecutar_ordenes_manana(carteras, aperturas, fecha_precio):
     """Ejecuta las órdenes de la mañana al precio de apertura del día, si son de ese día."""
     if not ARCH_ORDENES.exists():
         return []
@@ -171,11 +194,35 @@ def ejecutar_ordenes_manana(cartera, aperturas, fecha_precio):
     if ordenes["fecha"] != fecha_precio or pd.Timestamp(fecha_precio) not in aperturas.index:
         print(f"   Órdenes de la mañana del {ordenes['fecha']} descartadas (no hubo apertura ese día).")
         return []
+    if "carteras" not in ordenes:  # formato anterior: solo la cartera de la IA
+        ordenes["carteras"] = {"noticias_ia": {"objetivo": ordenes["objetivo"], "motivos": ordenes["motivos"]}}
     precios_ap = aperturas.loc[pd.Timestamp(fecha_precio)].dropna()
-    motivos = {t: "🌅 " + m + " (apertura)" for t, m in ordenes["motivos"].items()}
-    ops = cartera.rebalancear(ordenes["objetivo"], precios_ap, motivos)
-    print(f"   {len(ops)} operaciones de la mañana ejecutadas al precio de apertura")
-    return [{**o, "fecha": fecha_precio} for o in ops]
+    resultado = []
+    for nombre, o in ordenes["carteras"].items():
+        motivos = {t: "🌅 " + m + " (apertura)" for t, m in o["motivos"].items()}
+        ops = carteras[nombre].rebalancear(o["objetivo"], precios_ap, motivos)
+        resultado += [{**op, "fecha": fecha_precio} for op in ops]
+        print(f"   {nombre}: {len(ops)} operaciones de la mañana al precio de apertura")
+    return resultado
+
+
+def decision_ml(carteras, cierres, validos, fecha_precio):
+    """Cada ML_DIAS_REBALANCEO días hábiles, el modelo se reentrena y decide la cartera."""
+    estado = json.loads(ARCH_ML.read_text()) if ARCH_ML.exists() else {}
+    ultima = estado.get("ultima_fecha")
+    if ultima and (cierres.index > pd.Timestamp(ultima)).sum() < C.ML_DIAS_REBALANCEO:
+        return None, None, f"El modelo decide cada {C.ML_DIAS_REBALANCEO} días hábiles (última vez: {ultima})."
+    probs, metricas = entrenar_y_predecir(cierres, validos)
+    if not probs:
+        return None, metricas, metricas.get("error", "Sin predicciones.")
+    ARCH_ML.write_text(json.dumps({"ultima_fecha": fecha_precio}, indent=2))
+    anexar_csv(C.DIR_DATOS / "ml_metricas.csv", [metricas],
+               ["fecha", "n_entrenamiento", "prueba_desde", "auc", "exactitud", "aciertos_seguras",
+                "n_seguras", "base"])
+    anexar_csv(C.DIR_DATOS / "ml_probabilidades.csv",
+               [{"fecha": fecha_precio, "ticker": t, "prob": p} for t, p in probs.items()],
+               ["fecha", "ticker", "prob"])
+    return estrategia_ml(probs, validos), metricas, "El modelo se reentrenó hoy."
 
 
 def main():
@@ -205,8 +252,8 @@ def main():
         return
 
     print("3) Descargando precios...")
-    inicio = (date.today() - timedelta(days=200)).isoformat()
-    cierres, aperturas = descargar(list(emisoras) + [C.INDICE], inicio=inicio)
+    inicio = (date.today() - timedelta(days=365 * C.ANIOS_HISTORIA)).isoformat()
+    cierres, aperturas = descargar(list(emisoras) + [C.INDICE] + C.TICKERS_MACRO, inicio=inicio)
     guardar_precios(cierres)
     fecha_precio = cierres.index[-1].date().isoformat()
     precios = cierres.iloc[-1].dropna()
@@ -218,23 +265,29 @@ def main():
     print("4) Decidiendo y operando...")
     puntos = puntuacion_noticias(evaluaciones)
     carteras = cargar_carteras()
-    operaciones, resumen = [], []
+    operaciones, resumen, notas = [], [], {}
 
     if ya_operado:
         print(f"   Ya se operó con los precios del {fecha_precio}; no se repiten operaciones.")
     else:
-        operaciones += ejecutar_ordenes_manana(carteras["noticias_ia"], aperturas, fecha_precio)
+        operaciones += ejecutar_ordenes_manana(carteras, aperturas, fecha_precio)
         objetivos = {
             "noticias_ia": estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones), validos),
             "momentum": estrategia_momentum(cierres[validos], validos),
             "indice": estrategia_indice(validos),
+            # "macro" decide solo en la mañana; en la tarde conserva lo que tiene.
         }
-        for nombre, cartera in carteras.items():
-            objetivo, motivos = objetivos[nombre]
+        ml_obj, ml_met, notas["ml"] = decision_ml(carteras, cierres, validos, fecha_precio)
+        if ml_obj is not None:
+            objetivos["ml"] = ml_obj
+        if ml_met and "auc" in ml_met:
+            notas["ml"] += (f" Prueba fuera de muestra desde {ml_met['prueba_desde']}: AUC {ml_met['auc']:.2f}, "
+                            f"exactitud {ml_met['exactitud']:.0%} (azar ≈ 50%).")
+        for nombre, (objetivo, motivos) in objetivos.items():
+            cartera = carteras[nombre]
             operaciones += [{**o, "fecha": fecha_precio} for o in cartera.rebalancear(objetivo, precios, motivos)]
-            cartera.guardar(C.DIR_ESTADO / f"{nombre}.json")
-
         for nombre, cartera in carteras.items():
+            cartera.guardar(C.DIR_ESTADO / f"{nombre}.json")
             resumen.append({"fecha": fecha_precio, "cartera": nombre,
                             "valor": round(cartera.valor(precios), 2),
                             "efectivo": round(cartera.efectivo, 2),
@@ -244,14 +297,15 @@ def main():
         anexar_csv(ARCH_HIST, resumen, ["fecha", "cartera", "valor", "efectivo", "posiciones", "ipc"])
 
     print("5) Escribiendo reporte...")
-    texto = escribir_reporte(fecha_precio, analizador, nuevas, puntos, carteras, precios, operaciones, emisoras)
+    texto = escribir_reporte(fecha_precio, analizador, nuevas, puntos, carteras, precios, operaciones,
+                             emisoras, notas)
     (C.DIR_REPORTES / f"{fecha_precio}.md").write_text(texto, encoding="utf-8")
     (C.DIR_REPORTES / "ULTIMO.md").write_text(texto, encoding="utf-8")
     print(f"   Listo: reportes/{fecha_precio}.md")
 
 
 # ---------------------------------------------------------------- 5: reporte
-def escribir_reporte(fecha, analizador, nuevas, puntos, carteras, precios, operaciones, emisoras):
+def escribir_reporte(fecha, analizador, nuevas, puntos, carteras, precios, operaciones, emisoras, notas=None):
     L = [f"# Reporte del asistente de inversión: {fecha}", "",
          "> ⚠️ Simulación con **dinero ficticio** con fines educativos. No es una recomendación de inversión.", "",
          f"Analizador de noticias: `{analizador.nombre}` · Noticias nuevas analizadas: {len(nuevas)}", ""]
@@ -268,6 +322,9 @@ def escribir_reporte(fecha, analizador, nuevas, puntos, carteras, precios, opera
         ipc = pd.to_numeric(hist["ipc"], errors="coerce").dropna()
         if len(ipc) > 1:
             L += ["", f"IPC en el mismo periodo: {ipc.iloc[-1] / ipc.iloc[0] - 1:+.2%}"]
+
+    for nombre, nota in (notas or {}).items():
+        L += ["", f"**{CARTERAS[nombre]}:** {nota}"]
 
     # Operaciones del día
     L += ["", "## 🔁 Operaciones de hoy", ""]

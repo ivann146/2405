@@ -21,10 +21,24 @@ from simulacion import simular  # noqa: E402
 
 st.set_page_config(page_title="Asistente de inversión IA", page_icon="📈", layout="wide")
 
-NOMBRES_CARTERA = {"noticias_ia": "🤖 IA con noticias", "momentum": "📈 Momentum (sin noticias)",
+NOMBRES_CARTERA = {"noticias_ia": "🤖 IA con noticias", "macro": "🌎 Wall Street + macro",
+                   "ml": "🧠 Machine learning", "momentum": "📈 Momentum (sin noticias)",
                    "indice": "🧺 Índice (todas por igual)", "IPC": "🇲🇽 IPC (referencia)"}
-COLORES = {"🤖 IA con noticias": "#7c3aed", "📈 Momentum (sin noticias)": "#0ea5e9",
-           "🧺 Índice (todas por igual)": "#94a3b8", "🇲🇽 IPC (referencia)": "#f59e0b"}
+COLORES = {"🤖 IA con noticias": "#7c3aed", "🌎 Wall Street + macro": "#16a34a", "🧠 Machine learning": "#ec4899",
+           "📈 Momentum (sin noticias)": "#0ea5e9", "🧺 Índice (todas por igual)": "#94a3b8",
+           "🇲🇽 IPC (referencia)": "#f59e0b"}
+DESCRIPCION = {
+    "noticias_ia": "Compra las emisoras con noticias positivas según la IA y vende las de noticias negativas.",
+    "macro": "Mira a Wall Street y la economía antes de abrir: futuros del S&P 500, VIX (miedo) y el dólar. "
+             "Si el peso se debilita compra exportadoras; si se fortalece, empresas domésticas. Con miedo "
+             "en el mercado invierte solo una parte.",
+    "ml": f"Un modelo de machine learning entrenado con {C.ANIOS_HISTORIA} años de precios estima la probabilidad "
+          f"de que cada acción le gane al IPC en {C.ML_HORIZONTE} días. Compra las más probables (≥ "
+          f"{C.ML_PROB_MINIMA:.0%}) y se reentrena cada {C.ML_DIAS_REBALANCEO} días hábiles.",
+    "momentum": f"Control sin noticias: compra las que más subieron en {60} días.",
+    "indice": "Control: todas las emisoras por igual, como comprar el IPC.",
+}
+ORDEN_CARTERAS = ["noticias_ia", "macro", "ml", "momentum", "indice"]
 FUENTES_DATOS = {"Datos reales": C.RAIZ, "Datos de ejemplo": C.RAIZ / "demo"}
 
 
@@ -43,7 +57,8 @@ def cargar(base: str, _marca: float):
     d = base / "datos"
     leer = lambda n: pd.read_csv(d / n) if (d / n).exists() else pd.DataFrame()  # noqa: E731
     datos = {"evaluaciones": leer("evaluaciones.csv"), "historial": leer("historial.csv"),
-             "operaciones": leer("operaciones.csv"), "carteras": {}}
+             "operaciones": leer("operaciones.csv"), "carteras": {},
+             "ml_metricas": leer("ml_metricas.csv"), "ml_probabilidades": leer("ml_probabilidades.csv")}
     datos["precios"] = (pd.read_csv(d / "precios.csv", index_col=0, parse_dates=True)
                         if (d / "precios.csv").exists() else pd.DataFrame())
     for ruta in (base / "estado").glob("*.json"):
@@ -97,17 +112,21 @@ def dia_anterior(fecha):
 
 
 def con_inicio(cv):
-    """Agrega un punto de partida con el capital inicial el día hábil anterior al primer día.
+    """Agrega a cada cartera un punto de partida con el capital inicial el día hábil anterior a su primer día.
 
     Así la gráfica muestra una línea desde el primer día de la simulación
-    (con un solo punto no se podría dibujar ninguna línea).
+    (con un solo punto no se podría dibujar ninguna línea). Las carteras que empezaron
+    después (por ejemplo, las que se agregaron más tarde) arrancan en su propia fecha.
     """
     cv = cv.copy()
     cv.index = pd.to_datetime(cv.index)
     if cv.empty:
         return cv
-    inicio = pd.DataFrame(C.CAPITAL_INICIAL, index=[dia_anterior(cv.index[0])], columns=cv.columns)
-    return pd.concat([inicio, cv])
+    for col in cv.columns:
+        primero = cv[col].first_valid_index()
+        if primero is not None:
+            cv.loc[dia_anterior(primero), col] = C.CAPITAL_INICIAL
+    return cv.sort_index()
 
 
 def curva_con_ipc():
@@ -117,7 +136,7 @@ def curva_con_ipc():
         ipc = PRECIOS[C.INDICE].reindex(cv.index).astype(float)
         if pd.notna(ipc.iloc[0]):
             cv[NOMBRES_CARTERA["IPC"]] = C.CAPITAL_INICIAL * ipc / ipc.iloc[0]
-    orden = [NOMBRES_CARTERA[k] for k in ("noticias_ia", "momentum", "indice", "IPC")]
+    orden = [NOMBRES_CARTERA[k] for k in ORDEN_CARTERAS + ["IPC"]]
     return cv[[c for c in orden if c in cv.columns]]
 
 
@@ -128,7 +147,7 @@ if pagina == "🏠 Panel principal":
     st.caption(f"Del {cv.index[0]:%d/%m/%Y} al {cv.index[-1]:%d/%m/%Y} · capital inicial "
                f"${C.CAPITAL_INICIAL:,.0f} por cartera")
 
-    cols = st.columns(len(cv.columns))
+    cols = [c for _ in range(0, len(cv.columns), 3) for c in st.columns(3)]
     for col, nom in zip(cols, cv.columns):
         serie = cv[nom].dropna()
         hoy, ayer = serie.iloc[-1], serie.iloc[-2] if len(serie) > 1 else serie.iloc[-1]
@@ -219,8 +238,9 @@ elif pagina == "📰 Termómetro de noticias":
 # ================================================================ 3. CARTERA
 elif pagina == "💼 Cartera":
     st.title("💼 Cartera")
-    disponibles = [c for c in ("noticias_ia", "momentum", "indice") if c in D["carteras"]]
+    disponibles = [c for c in ORDEN_CARTERAS if c in D["carteras"]]
     cart = st.selectbox("Cartera", disponibles, format_func=lambda c: NOMBRES_CARTERA[c])
+    st.caption(DESCRIPCION[cart])
     datos_c = D["carteras"][cart]
     costos = costo_promedio(OPS, cart) if not OPS.empty else {}
     filas = []
@@ -271,6 +291,13 @@ elif pagina == "💼 Cartera":
                     enlace = f" [↗]({ev['enlace']})" if ev.get("enlace") else ""
                     st.markdown(f"- **[{int(ev['impacto']):+d}]** {ev['titulo']} *({ev.get('fuente', '')})*{enlace}"
                                 f"  \n  {ev.get('razon', '')}")
+    elif not pos.empty and not OPS.empty:
+        st.subheader("🧐 ¿Por qué tiene cada acción?")
+        for t in pos.sort_values("valor", ascending=False)["ticker"]:
+            compras = OPS[(OPS["cartera"] == cart) & (OPS["ticker"] == t) & (OPS["tipo"] == "COMPRA")]
+            if not compras.empty:
+                u = compras.iloc[-1]
+                st.markdown(f"- **{nombre(t)}** (comprada el {u['fecha']}): *{u['motivo']}*")
 
 
 # ================================================================ 4. OPERACIONES
@@ -280,7 +307,8 @@ elif pagina == "🔁 Operaciones":
         st.info("Todavía no hay operaciones.")
         st.stop()
     c1, c2 = st.columns(2)
-    cart = c1.selectbox("Cartera", ["noticias_ia", "momentum", "indice"], format_func=lambda c: NOMBRES_CARTERA[c])
+    cart = c1.selectbox("Cartera", [c for c in ORDEN_CARTERAS if c in set(OPS["cartera"])],
+                        format_func=lambda c: NOMBRES_CARTERA[c])
     ops = OPS[OPS["cartera"] == cart]
     tickers_ops = sorted(ops["ticker"].unique(), key=nombre)
     t = c2.selectbox("Emisora para la gráfica", tickers_ops, format_func=nombre)
@@ -359,6 +387,33 @@ elif pagina == "🎯 ¿La IA acierta?":
             column_config={"exceso": st.column_config.NumberColumn("Lo que pasó vs. IPC", format="percent"),
                            "titulo": st.column_config.TextColumn("Noticia", width="large")})
 
+    st.subheader("🧠 ¿Y el modelo de machine learning?")
+    mm = D["ml_metricas"]
+    if mm.empty or "auc" not in mm:
+        st.info("El modelo todavía no se ha entrenado con estos datos.")
+    else:
+        u = mm.dropna(subset=["auc"]).iloc[-1]
+        st.caption(f"Cada vez que se reentrena, el modelo se pone a prueba con los meses que **no vio** al "
+                   f"entrenar (desde el {u['prueba_desde']}). Si no supera claramente al azar, no hay que "
+                   "confiar en él.")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Exactitud", f"{u['exactitud']:.1%}", f"{u['exactitud'] - 0.5:+.1%} vs. azar (50%)")
+        c2.metric("AUC", f"{u['auc']:.3f}", help="0.5 = azar; 1.0 = perfecto. Arriba de 0.55 ya sería notable.")
+        c3.metric("Aciertos cuando está seguro", f"{u['aciertos_seguras']:.1%}" if pd.notna(u["aciertos_seguras"])
+                  else "-", help=f"Solo las predicciones con probabilidad ≥ {C.ML_PROB_MINIMA:.0%}")
+        c4.metric("Casos de prueba seguros", f"{int(u['n_seguras']):,}")
+        pr = D["ml_probabilidades"]
+        if not pr.empty:
+            ult = pr[pr["fecha"] == pr["fecha"].max()].assign(emisora=lambda x: x["ticker"].map(nombre))
+            ult = ult.sort_values("prob", ascending=True)
+            fig = px.bar(ult, x="prob", y="emisora", orientation="h", color="prob", range_color=[0.4, 0.6],
+                         color_continuous_scale="RdYlGn", text=ult["prob"].map("{:.0%}".format),
+                         labels={"prob": f"Probabilidad de ganarle al IPC en {C.ML_HORIZONTE} días", "emisora": ""},
+                         title=f"Lo que predijo el modelo el {ult['fecha'].iloc[0]}")
+            fig.add_vline(x=C.ML_PROB_MINIMA, line_dash="dot", annotation_text="mínimo para comprar")
+            fig.update_layout(coloraxis_showscale=False, xaxis_tickformat=".0%", height=max(400, 22 * len(ult)))
+            st.plotly_chart(fig, width="stretch")
+
     st.subheader("⚖️ Riesgo y rendimiento de cada cartera")
     r = riesgo(curva_con_ipc())
     if not r.empty:
@@ -395,7 +450,7 @@ elif pagina == "⚙️ Laboratorio":
             with st.spinner("Simulando día por día..."):
                 inicio = pd.to_datetime(HIST["fecha"]).min()
                 h, o, _ = simular([dict(e) for e in EVS], PRECIOS, list(C.EMISORAS), inicio=inicio, p=p,
-                                  comision=comision)
+                                  comision=comision, carteras=("noticias_ia", "indice"))
             nueva = con_inicio(curvas(h))
             orig = curva_con_ipc().reindex(nueva.index)
             comp = pd.DataFrame({"🧪 IA con tus reglas": nueva["noticias_ia"],

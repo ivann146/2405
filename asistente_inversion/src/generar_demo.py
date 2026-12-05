@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 import config as C
-from precios import descargar_precios
+from precios import descargar
 from simulacion import simular
 
 DIR_DEMO = C.RAIZ / "demo"
@@ -66,8 +66,9 @@ def main():
     rng = random.Random(SEMILLA)
     tickers = list(C.EMISORAS)
     print("Descargando precios reales...")
-    inicio_descarga = (date.today() - timedelta(days=DIAS_SIMULADOS * 1.5 + 130)).isoformat()
-    cierres = descargar_precios(tickers + [C.INDICE], inicio=inicio_descarga)
+    # Varios años de historia: la cartera de machine learning los necesita para entrenar.
+    inicio_descarga = (date.today() - timedelta(days=365 * C.ANIOS_HISTORIA)).isoformat()
+    cierres, _ = descargar(tickers + [C.INDICE] + C.TICKERS_MACRO, inicio=inicio_descarga)
     fechas = cierres.index
     inicio = fechas[-DIAS_SIMULADOS]
 
@@ -99,7 +100,14 @@ def main():
     pd.DataFrame(evaluaciones).to_csv(datos / "evaluaciones.csv", index=False)
     historial.to_csv(datos / "historial.csv", index=False)
     operaciones.to_csv(datos / "operaciones.csv", index=False)
-    cierres.round(4).to_csv(datos / "precios.csv")
+    # Para la interfaz basta con los precios desde un poco antes del inicio de la simulación.
+    cierres.loc[fechas[-DIAS_SIMULADOS - 70]:].round(4).to_csv(datos / "precios.csv")
+    # Métricas del modelo de machine learning (este SÍ usa solo precios reales, sin trampa).
+    from ml import entrenar_y_predecir
+    probs, metricas = entrenar_y_predecir(cierres, tickers)
+    pd.DataFrame([metricas]).to_csv(datos / "ml_metricas.csv", index=False)
+    pd.DataFrame([{"fecha": metricas["fecha"], "ticker": t, "prob": p} for t, p in probs.items()]).to_csv(
+        datos / "ml_probabilidades.csv", index=False)
     for nombre, c in carteras.items():
         (estado / f"{nombre}.json").write_text(json.dumps(c.a_dict(), indent=2, ensure_ascii=False))
     print(f"Listo: {len(evaluaciones)} noticias inventadas, {len(operaciones)} operaciones, en {DIR_DEMO}")

@@ -14,14 +14,18 @@ import config as C
 from cartera import Cartera
 from estrategias import (Parametros, _a_fecha, estrategia_indice, estrategia_momentum,
                          estrategia_noticias, puntuacion_noticias)
+from macro import estrategia_macro, senales_macro
 
-NOMBRES_CARTERAS = ("noticias_ia", "momentum", "indice")
+NOMBRES_CARTERAS = ("noticias_ia", "momentum", "indice", "macro", "ml")
 HORA_CIERRE_UTC = 21  # la BMV cierra a las 15:00 de la Ciudad de México (UTC-6)
 
 
 def simular(evaluaciones, cierres, tickers, inicio=None, p=None,
-            capital=C.CAPITAL_INICIAL, comision=C.COMISION, indice=C.INDICE):
-    """Simula las 3 carteras desde `inicio` hasta la última fecha de `cierres`.
+            capital=C.CAPITAL_INICIAL, comision=C.COMISION, indice=C.INDICE, carteras=NOMBRES_CARTERAS):
+    """Simula las carteras indicadas desde `inicio` hasta la última fecha de `cierres`.
+
+    "macro" usa el S&P 500 del día en lugar de los futuros de la noche (aproximación).
+    "ml" se reentrena cada ML_DIAS_REBALANCEO días con la historia hasta ese día (es lento).
 
     Cada día solo se usan las noticias publicadas ANTES del cierre de ese día y los
     precios hasta ese día: no se mira el futuro.
@@ -32,7 +36,9 @@ def simular(evaluaciones, cierres, tickers, inicio=None, p=None,
     for e in evs:
         e["_fecha"] = _a_fecha(e["fecha"])
     validos_todos = [t for t in tickers if t in cierres.columns]
-    carteras = {n: Cartera(n, capital, comision) for n in NOMBRES_CARTERAS}
+    nombres = carteras
+    carteras = {n: Cartera(n, capital, comision) for n in nombres}
+    dia_ml = 0
     historial, operaciones = [], []
 
     fechas = cierres.index if inicio is None else cierres.index[cierres.index >= pd.Timestamp(inicio)]
@@ -46,15 +52,30 @@ def simular(evaluaciones, cierres, tickers, inicio=None, p=None,
         hasta_hoy = cierres.loc[:fecha, validos]
 
         puntos = puntuacion_noticias(evs[:i], ahora=corte, p=p)
-        objetivos = {
-            "noticias_ia": estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones), validos, p),
-            "momentum": estrategia_momentum(hasta_hoy, validos, p),
-            "indice": estrategia_indice(validos),
-        }
+        objetivos = {}
+        if "noticias_ia" in carteras:
+            objetivos["noticias_ia"] = estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones),
+                                                           validos, p)
+        if "momentum" in carteras:
+            objetivos["momentum"] = estrategia_momentum(hasta_hoy, validos, p)
+        if "indice" in carteras:
+            objetivos["indice"] = estrategia_indice(validos)
+        if "macro" in carteras:
+            todo = cierres.loc[:fecha]
+            obj, mot, _ = estrategia_macro(todo, validos, senales_macro(todo), p.max_posiciones)
+            objetivos["macro"] = (obj, mot)
+        if "ml" in carteras:
+            if dia_ml % C.ML_DIAS_REBALANCEO == 0:
+                from ml import entrenar_y_predecir, estrategia_ml  # scikit-learn solo si se usa
+                probs, _ = entrenar_y_predecir(cierres.loc[:fecha], validos, evaluar=False)
+                if probs:
+                    objetivos["ml"] = estrategia_ml(probs, validos, p.max_posiciones)
+            dia_ml += 1
         f = pd.Timestamp(fecha).date().isoformat()
         for nombre, cartera in carteras.items():
-            objetivo, motivos = objetivos[nombre]
-            operaciones += [{**o, "fecha": f} for o in cartera.rebalancear(objetivo, precios, motivos)]
+            if nombre in objetivos:  # si el modelo no decide hoy, conserva sus posiciones
+                objetivo, motivos = objetivos[nombre]
+                operaciones += [{**o, "fecha": f} for o in cartera.rebalancear(objetivo, precios, motivos)]
             historial.append({"fecha": f, "cartera": nombre, "valor": round(cartera.valor(precios), 2),
                               "efectivo": round(cartera.efectivo, 2), "posiciones": len(cartera.posiciones),
                               "ipc": round(float(precios.get(indice, float("nan"))), 2)})

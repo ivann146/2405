@@ -32,21 +32,35 @@ Cada día hábil, después del cierre de la Bolsa:
 
 | Hora (Ciudad de México) | Qué pasa |
 |---|---|
-| 🌅 **7:17**, antes de que abra la Bolsa | Lee y califica las noticias de la noche. La cartera de la IA deja **órdenes pendientes** (todavía no existe el precio del día). Solo cuentan noticias publicadas antes de las 8:30, aunque la corrida se retrase. Reporte: `reportes/manana_AAAA-MM-DD.md`. |
+| 🌅 **7:17**, antes de que abra la Bolsa | Lee y califica las noticias de la noche. La cartera de la IA y la de Wall Street + macro dejan **órdenes pendientes** (todavía no existe el precio del día). Solo cuentan noticias publicadas antes de las 8:30, aunque la corrida se retrase. Reporte: `reportes/manana_AAAA-MM-DD.md`. |
 | 🔔 **8:30** | Abre la Bolsa. |
-| 🌆 **17:17**, después del cierre | 1) Ejecuta las órdenes de la mañana con el **precio de apertura real** del día (motivo marcado con 🌅). 2) Lee las noticias del día. 3) Las 3 carteras deciden y operan con el **precio de cierre**. |
+| 🌆 **17:17**, después del cierre | 1) Ejecuta las órdenes de la mañana con el **precio de apertura real** del día (motivo marcado con 🌅). 2) Lee las noticias del día. 3) La IA, los controles y el machine learning deciden y operan con el **precio de cierre**. |
 
-Las carteras de control (`momentum` e `indice`) no usan noticias, así que solo operan en la revisión de la tarde.
+`macro` solo decide en la mañana (mira a Wall Street antes de abrir). `ml` se reentrena y decide cada 5 días hábiles en la tarde. Los controles (`momentum` e `indice`) operan en la tarde.
 
-### Las 3 carteras (para saber si la IA sirve)
+### Las 5 carteras compiten (cada una con $1,000,000 ficticios)
 
 | Cartera | Qué hace | Para qué |
 |---|---|---|
 | `noticias_ia` | Decide con las noticias analizadas por la IA | **La estrategia principal** |
-| `momentum` | Compra lo que más subió en 60 días, sin leer noticias | Saber si las noticias aportan algo |
-| `indice` | Compra todas las emisoras por igual | Saber si la IA le gana al mercado |
+| `macro` | 🌎 **Wall Street + macro**: futuros del S&P 500 en la noche, VIX (miedo) y tendencia del dólar | Ver si la economía y EE.UU. ayudan a pronosticar |
+| `ml` | 🧠 **Machine learning**: un modelo entrenado con 3 años de precios estima la probabilidad de que cada acción le gane al IPC en 5 días | Ver si los patrones de precios sirven |
+| `momentum` | Compra lo que más subió en 60 días, sin leer noticias | Control: ¿las noticias aportan algo? |
+| `indice` | Compra todas las emisoras por igual | Control: ¿alguien le gana al mercado? |
 
-Si con el tiempo `noticias_ia` no le gana a las otras dos, las noticias no están ayudando.
+Si con el tiempo una estrategia no le gana a `indice`, no está ayudando.
+
+#### Reglas de la cartera Wall Street + macro (`src/macro.py`)
+
+1. **¿Cuánto invertir?** Si los futuros del S&P 500 caen más de 1% en la noche **o** el VIX está arriba de 30, invierte solo el 50%; si pasan las dos cosas, el 25%. Si no, el 100%.
+2. **¿En qué tipo de empresas?** Si el dólar subió más de 1% en 20 días (peso débil) → **exportadoras** (ganan en dólares: Cemex, Grupo México, aeropuertos...). Si bajó más de 1% → **domésticas**. Si no, todas.
+3. **¿Cuáles?** Dentro del grupo, las 6 que mejor le han ido contra el IPC en 20 días.
+
+#### Cartera de machine learning (`src/ml.py`)
+
+- Modelo: *Gradient Boosting* de scikit-learn. Variables: rendimientos de 1, 5, 20 y 60 días, volatilidad, RSI, distancia a los promedios de 50 y 200 días, si es exportadora, y del mercado: IPC, S&P 500, dólar y VIX.
+- Compra hasta 6 emisoras con probabilidad ≥ 55%, con pesos iguales (el resto queda en efectivo).
+- **Honestidad:** cada vez que se reentrena, se evalúa con los últimos 6 meses que **no vio** al entrenar. Esas métricas se guardan en `datos/ml_metricas.csv` y se ven en la interfaz (*¿La IA acierta?*). En la primera prueba dio **~50% de exactitud (como el azar)**: predecir la bolsa con precios es muy difícil, y por eso compite contra los controles.
 
 ## Estructura
 
@@ -56,7 +70,9 @@ asistente_inversion/
 │   ├── config.py        ← parámetros: emisoras, capital, umbrales, modelo de IA
 │   ├── noticias.py      ← lee Google Noticias
 │   ├── analizador.py    ← el criterio de la IA (y un respaldo por palabras clave)
-│   ├── estrategias.py   ← cómo se decide qué comprar
+│   ├── estrategias.py   ← cómo se decide qué comprar (noticias, momentum, índice)
+│   ├── macro.py         ← cartera Wall Street + macro
+│   ├── ml.py            ← cartera de machine learning
 │   ├── cartera.py       ← simulación de compras y ventas con comisiones
 │   ├── precios.py       ← precios de Yahoo Finance
 │   ├── ejecutar_dia.py  ← corre todo el proceso
@@ -145,5 +161,6 @@ python src/ejecutar_dia.py --modo manana
 - El modelo de 3B parámetros es pequeño: entiende bien el español, pero a veces se equivoca. El reporte muestra su razonamiento para que lo puedas revisar.
 - Las operaciones usan el **precio de cierre del día**; en la vida real habría pequeñas diferencias de precio.
 - La lista de emisoras se debe **revisar contra la composición oficial del IPC**, que cambia con el tiempo.
-- El laboratorio de la interfaz y los datos de ejemplo simulan solo la revisión de la tarde, no la de la mañana.
+- El laboratorio de la interfaz y los datos de ejemplo simulan solo la revisión de la tarde, no la de la mañana (en los datos de ejemplo, la cartera macro usa el S&P 500 del día en lugar de los futuros de la noche).
+- Las carteras `macro` y `ml` se agregaron después: en los datos reales empiezan en una fecha posterior a las demás.
 - Pocas semanas de resultados no prueban nada: hacen falta **varios meses** para saber si la IA realmente agrega valor.

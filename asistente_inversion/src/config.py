@@ -75,3 +75,28 @@ MAX_NOTICIAS_POR_EMISORA = 8
 # --- Modelo de lenguaje local (Ollama) ---
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODELO = "qwen2.5:3b"
+
+# --- Datos de Wall Street y de la economía (carteras "macro" y "ml") ---
+SP500 = "^GSPC"        # S&P 500 (cierre)
+FUTUROS_SP = "ES=F"    # futuros del S&P 500: cotizan de noche, antes de que abra la Bolsa Mexicana
+USDMXN = "MXN=X"       # pesos por dólar
+VIX = "^VIX"           # "índice del miedo" de Wall Street
+TICKERS_MACRO = [SP500, USDMXN, VIX]
+ANIOS_HISTORIA = 3     # años de precios que se descargan (el modelo de ML aprende de ellos)
+
+# Clasificación simplificada: emisoras con buena parte de sus ingresos en dólares o fuera de México.
+# Les suele convenir que el peso se debilite. El resto se considera "doméstica".
+EXPORTADORAS = {
+    "CEMEXCPO.MX", "GMEXICOB.MX", "ORBIA.MX", "ALPEKA.MX", "PE&OLES.MX", "GCC.MX", "GRUMAB.MX",
+    "BIMBOA.MX", "VESTA.MX", "ASURB.MX", "GAPB.MX", "OMAB.MX", "CUERVO.MX", "AMXB.MX",
+}
+
+# --- Cartera macro ---
+MACRO_VIX_MIEDO = 30.0        # VIX por encima de esto = mercado con miedo
+MACRO_FUTUROS_CAIDA = -0.01   # futuros del S&P cayendo más de 1% en la noche = señal de alerta
+MACRO_PESO_TENDENCIA = 0.01   # cambio de 1% en 20 días del dólar = el peso tiene tendencia clara
+
+# --- Cartera de machine learning ---
+ML_HORIZONTE = 5              # días hábiles: predice si la acción le gana al IPC en la próxima semana
+ML_PROB_MINIMA = 0.55         # solo compra si el modelo da al menos 55% de probabilidad
+ML_DIAS_REBALANCEO = 5        # el modelo vuelve a entrenar y decidir cada 5 días hábiles
