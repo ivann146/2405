@@ -44,11 +44,17 @@ DESCRIPCION = {
     "indice": "Control: todas las emisoras por igual, como comprar el IPC.",
 }
 ORDEN_CARTERAS = ["noticias_ia", "macro", "ml", "ml_noticias", "momentum", "indice"]
+ZONA_MX = "America/Mexico_City"
 FUENTES_DATOS = {"Datos reales": C.RAIZ, "Datos de ejemplo": C.RAIZ / "demo"}
 
 
 def nombre(t):
     return "Mercado en general" if t == "MERCADO" else C.EMISORAS.get(t, (t,))[0]
+
+
+def hora_mx(fechas):
+    """Convierte fechas guardadas en hora universal a texto en hora de la Ciudad de México."""
+    return pd.to_datetime(fechas, utc=True, format="mixed").dt.tz_convert(ZONA_MX).dt.strftime("%Y-%m-%d %H:%M")
 
 
 def texto_md(t):
@@ -211,7 +217,8 @@ elif pagina == "📰 Termómetro de noticias":
         st.stop()
     mercado = PUNTOS["_MERCADO"][0]
     ev_df = D["evaluaciones"].copy()
-    ev_df["fecha_dt"] = pd.to_datetime(ev_df["fecha"], utc=True)
+    ev_df["fecha_dt"] = pd.to_datetime(ev_df["fecha"], utc=True, format="mixed").dt.tz_convert(ZONA_MX)
+    ev_df["fecha"] = ev_df["fecha_dt"].dt.strftime("%Y-%m-%d %H:%M")  # hora de México
     recientes = ev_df[ev_df["fecha_dt"] >= ev_df["fecha_dt"].max() - timedelta(days=6 * C.DIAS_VIDA_NOTICIA)]
     conteo = recientes["ticker"].value_counts()
     filas = [{"emisora": nombre(t), "ticker": t,
@@ -257,7 +264,7 @@ elif pagina == "📰 Termómetro de noticias":
         for _, ev in f.iloc[(pag - 1) * POR_PAGINA: pag * POR_PAGINA].iterrows():
             with st.container(border=True):
                 enlace = f" · [abrir noticia ↗]({ev['enlace']})" if ev.get("enlace") else ""
-                st.markdown(f"**{ev['tono']}** · **{ev['emisora']}** · {ev['fecha_dt'].tz_convert('America/Mexico_City'):%Y-%m-%d %H:%M} · "
+                st.markdown(f"**{ev['tono']}** · **{ev['emisora']}** · {ev['fecha']} · "
                             f"{texto_md(ev.get('fuente', ''))}{enlace}")
                 st.markdown(f"##### {texto_md(ev['titulo'])}")
                 st.markdown(f"🧠 {texto_md(ev.get('razon', ''))}")
@@ -420,7 +427,7 @@ elif pagina == "🎯 ¿La IA acierta?":
 
         st.subheader("😬 Las noticias en las que más se equivocó")
         errores = ac[~ac["acierto"]].assign(error=lambda x: x["exceso"].abs()).nlargest(10, "error")
-        st.dataframe(errores.assign(emisora=errores["ticker"].map(nombre), fecha=errores["fecha"].str[:10])[
+        st.dataframe(errores.assign(emisora=errores["ticker"].map(nombre), fecha=hora_mx(errores["fecha"]))[
             ["fecha", "emisora", "impacto", "titulo", "razon", "exceso"]],
             hide_index=True, width="stretch",
             column_config={"exceso": st.column_config.NumberColumn("Lo que pasó vs. IPC", format="percent"),
