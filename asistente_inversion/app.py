@@ -90,12 +90,33 @@ PUNTOS = puntuacion_noticias(EVS, ahora=fin_noticias) if EVS else {"_MERCADO": (
 precios_hoy = PRECIOS.iloc[-1].dropna() if not PRECIOS.empty else pd.Series(dtype=float)
 
 
-def curva_con_ipc():
-    cv = curvas(HIST).rename(columns=NOMBRES_CARTERA)
-    ipc = HIST.drop_duplicates("fecha").set_index("fecha")["ipc"].astype(float).sort_index()
-    if ipc.notna().sum() > 1:
-        cv[NOMBRES_CARTERA["IPC"]] = C.CAPITAL_INICIAL * ipc / ipc.dropna().iloc[0]
+def dia_anterior(fecha):
+    """Último día hábil con precios antes de `fecha` (o el día de calendario anterior)."""
+    previos = PRECIOS.index[PRECIOS.index < fecha] if not PRECIOS.empty else []
+    return previos[-1] if len(previos) else fecha - timedelta(days=1)
+
+
+def con_inicio(cv):
+    """Agrega un punto de partida con el capital inicial el día hábil anterior al primer día.
+
+    Así la gráfica muestra una línea desde el primer día de la simulación
+    (con un solo punto no se podría dibujar ninguna línea).
+    """
+    cv = cv.copy()
     cv.index = pd.to_datetime(cv.index)
+    if cv.empty:
+        return cv
+    inicio = pd.DataFrame(C.CAPITAL_INICIAL, index=[dia_anterior(cv.index[0])], columns=cv.columns)
+    return pd.concat([inicio, cv])
+
+
+def curva_con_ipc():
+    cv = con_inicio(curvas(HIST).rename(columns=NOMBRES_CARTERA))
+    # El IPC se compara contra su cierre del día anterior al inicio, igual que las carteras.
+    if not PRECIOS.empty and C.INDICE in PRECIOS:
+        ipc = PRECIOS[C.INDICE].reindex(cv.index).astype(float)
+        if pd.notna(ipc.iloc[0]):
+            cv[NOMBRES_CARTERA["IPC"]] = C.CAPITAL_INICIAL * ipc / ipc.iloc[0]
     orden = [NOMBRES_CARTERA[k] for k in ("noticias_ia", "momentum", "indice", "IPC")]
     return cv[[c for c in orden if c in cv.columns]]
 
@@ -115,11 +136,14 @@ if pagina == "🏠 Panel principal":
         col.caption(f"Total: **{hoy / C.CAPITAL_INICIAL - 1:+.2%}**")
 
     st.subheader("🏁 La carrera: ¿quién va ganando?")
-    fig = px.line(cv, x=cv.index, y=cv.columns, color_discrete_map=COLORES,
+    if len(cv) <= 3:
+        st.info(f"📅 Llevamos {len(cv) - 1} día(s) de simulación. La gráfica se irá llenando con cada día hábil.")
+    fig = px.line(cv, x=cv.index, y=cv.columns, color_discrete_map=COLORES, markers=len(cv) <= 30,
                   labels={"value": "Valor (MXN)", "x": "", "variable": ""})
     fig.add_hline(y=C.CAPITAL_INICIAL, line_dash="dot", line_color="gray", annotation_text="capital inicial")
     fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.1, title=None), height=430,
                       xaxis_title=None)
+    fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(cv) <= 15 else None)
     st.plotly_chart(fig, width="stretch")
 
     st.subheader("🚦 Ánimo del mercado según las noticias")
@@ -372,15 +396,16 @@ elif pagina == "⚙️ Laboratorio":
                 inicio = pd.to_datetime(HIST["fecha"]).min()
                 h, o, _ = simular([dict(e) for e in EVS], PRECIOS, list(C.EMISORAS), inicio=inicio, p=p,
                                   comision=comision)
-            nueva = curvas(h)
-            orig = curva_con_ipc()
-            comp = pd.DataFrame({"🧪 IA con tus reglas": nueva["noticias_ia"].values,
-                                 "🤖 IA con reglas originales": orig[NOMBRES_CARTERA["noticias_ia"]].values,
-                                 "🧺 Índice": orig[NOMBRES_CARTERA["indice"]].values},
-                                index=pd.to_datetime(nueva.index))
-            fig = px.line(comp, labels={"value": "Valor (MXN)", "index": "", "variable": ""},
+            nueva = con_inicio(curvas(h))
+            orig = curva_con_ipc().reindex(nueva.index)
+            comp = pd.DataFrame({"🧪 IA con tus reglas": nueva["noticias_ia"],
+                                 "🤖 IA con reglas originales": orig[NOMBRES_CARTERA["noticias_ia"]],
+                                 "🧺 Índice": orig[NOMBRES_CARTERA["indice"]]})
+            fig = px.line(comp, markers=len(comp) <= 30,
+                          labels={"value": "Valor (MXN)", "index": "", "variable": ""},
                           color_discrete_sequence=["#16a34a", "#7c3aed", "#94a3b8"])
             fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.1), height=420)
+            fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(comp) <= 15 else None)
             st.plotly_chart(fig, width="stretch")
             n_ops = len(o[o["cartera"] == "noticias_ia"]) if not o.empty else 0
             st.dataframe(riesgo(comp), width="stretch", column_config={
