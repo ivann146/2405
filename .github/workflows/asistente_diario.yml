@@ -2,10 +2,19 @@ name: Asistente de inversión (simulación diaria)
 
 on:
   schedule:
-    # De lunes a viernes a las 17:17 hora de la Ciudad de México (23:17 UTC),
+    # Mañana: de lunes a viernes a las 7:17 hora de la Ciudad de México (13:17 UTC),
+    # antes de que abra la Bolsa Mexicana (8:30). Deja órdenes para la apertura.
+    - cron: "17 13 * * 1-5"
+    # Cierre: de lunes a viernes a las 17:17 hora de la Ciudad de México (23:17 UTC),
     # después del cierre de la Bolsa Mexicana (15:00).
     - cron: "17 23 * * 1-5"
-  workflow_dispatch: {}   # permite correrlo a mano desde la pestaña "Actions"
+  workflow_dispatch:      # permite correrlo a mano desde la pestaña "Actions"
+    inputs:
+      modo:
+        description: "Corrida de la mañana (antes de abrir) o del cierre"
+        type: choice
+        options: [cierre, manana]
+        default: cierre
 
 permissions:
   contents: write         # para guardar los resultados en el repositorio
@@ -23,6 +32,7 @@ jobs:
         working-directory: asistente_inversion
     env:
       MODELO: qwen2.5:3b
+      MODO: ${{ github.event.schedule == '17 13 * * 1-5' && 'manana' || inputs.modo || 'cierre' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,13 +59,19 @@ jobs:
           sleep 5
           ollama pull "$MODELO"
 
-      - name: Ejecutar el asistente
-        run: python src/ejecutar_dia.py --analizador ollama
+      - name: Ejecutar el asistente (${{ env.MODO }})
+        run: python src/ejecutar_dia.py --modo "$MODO" --analizador ollama
 
       - name: Guardar resultados
         run: |
           git config user.name "asistente-inversion[bot]"
           git config user.email "asistente-inversion@users.noreply.github.com"
           git add datos estado reportes
-          git diff --cached --quiet || git commit -m "Simulación del $(date -u +%Y-%m-%d)"
-          git push
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Simulación del $(TZ=America/Mexico_City date +%Y-%m-%d) ($MODO)"
+          # Si alguien cambió main mientras corría la simulación, traer esos cambios antes de subir.
+          for i in 1 2 3; do
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push && exit 0
+            sleep 10
+          done
+          exit 1

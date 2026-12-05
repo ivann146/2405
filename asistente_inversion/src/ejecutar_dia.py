@@ -1,20 +1,30 @@
 """Corrida diaria del asistente de inversión.
 
-1. Lee noticias nuevas de cada emisora y del mercado en general.
-2. La IA juzga cada noticia (positiva / negativa, con su razón).
-3. Descarga los precios de cierre más recientes.
-4. Cada cartera ficticia decide y opera.
-5. Guarda el historial y escribe un reporte en español.
+Hay dos corridas por día hábil:
+
+MAÑANA (antes de que abra la Bolsa, --modo manana):
+  1. Lee y califica las noticias de la noche.
+  2. La cartera de la IA deja ÓRDENES PENDIENTES (todavía no hay precio del día).
+
+CIERRE (después de que cierra la Bolsa, --modo cierre, el modo por defecto):
+  1. Ejecuta las órdenes de la mañana con el PRECIO DE APERTURA real del día.
+  2. Lee y califica las noticias nuevas.
+  3. Cada cartera ficticia decide y opera con el precio de cierre.
+  4. Guarda el historial y escribe un reporte en español.
 
 Uso:
-    python src/ejecutar_dia.py                  # corrida normal
+    python src/ejecutar_dia.py                       # corrida de cierre
+    python src/ejecutar_dia.py --modo manana         # corrida de la mañana
     python src/ejecutar_dia.py --analizador reglas --limite 5   # prueba rápida
 """
 import argparse
 import csv
+import json
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as dtime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -24,11 +34,14 @@ from cartera import Cartera
 from estrategias import (estrategia_indice, estrategia_momentum, estrategia_noticias,
                          puntuacion_noticias)
 from noticias import buscar_noticias
-from precios import descargar_precios
+from precios import descargar
 
 ARCH_EVAL = C.DIR_DATOS / "evaluaciones.csv"
 ARCH_OPS = C.DIR_DATOS / "operaciones.csv"
 ARCH_HIST = C.DIR_DATOS / "historial.csv"
+ARCH_ORDENES = C.DIR_ESTADO / "ordenes_manana.json"
+CAMPOS_OPS = ["fecha", "cartera", "ticker", "tipo", "acciones", "precio", "monto", "comision", "motivo"]
+ZONA_MX = ZoneInfo("America/Mexico_City")
 CAMPOS_EVAL = ["id", "ticker", "fecha", "titulo", "fuente", "enlace",
                "impacto", "confianza", "horizonte", "razon", "analizador"]
 
@@ -115,8 +128,59 @@ def cargar_carteras():
     return carteras
 
 
+def corrida_manana(emisoras, analizador, evaluaciones, nuevas):
+    """Deja órdenes pendientes para la cartera de la IA; se ejecutan al precio de apertura."""
+    hoy_fecha = datetime.now(ZONA_MX).date()
+    hoy = hoy_fecha.isoformat()
+    # Solo cuentan noticias publicadas ANTES de la apertura (8:30), aunque la corrida se retrase:
+    # así las órdenes que se ejecutan al precio de apertura nunca usan información posterior.
+    apertura = datetime.combine(hoy_fecha, dtime(8, 30), tzinfo=ZONA_MX).astimezone(timezone.utc)
+    puntos = puntuacion_noticias(evaluaciones, ahora=apertura)
+    ia = cargar_carteras()["noticias_ia"]
+    objetivo, motivos = estrategia_noticias(puntos, list(ia.posiciones), list(emisoras))
+    actuales = set(ia.posiciones)
+    cambios = set(objetivo) ^ actuales
+    ARCH_ORDENES.write_text(json.dumps({"fecha": hoy, "objetivo": objetivo, "motivos": motivos},
+                                       indent=2, ensure_ascii=False))
+
+    L = [f"# 🌅 Revisión de la mañana: {hoy}", "",
+         "> ⚠️ Simulación con **dinero ficticio**. No es una recomendación de inversión.", "",
+         f"Analizador: `{analizador.nombre}` · Noticias nuevas desde ayer: {len(nuevas)}", "",
+         "## Órdenes para la apertura", ""]
+    if not cambios:
+        L.append("Sin cambios: la IA mantiene su cartera.")
+    for t in sorted(cambios, key=lambda t: emisoras.get(t, (t,))[0]):
+        accion = "COMPRAR" if t in objetivo else "VENDER"
+        L.append(f"- **{accion}** {emisoras.get(t, (t,))[0]}: {motivos.get(t, '')}")
+    L += ["", "Las órdenes se ejecutan con el **precio de apertura** del día y se registran en la corrida de la tarde.",
+          "", "## Noticias nuevas más importantes", ""]
+    for ev in sorted(nuevas, key=lambda e: -abs(int(e["impacto"])) * float(e["confianza"]))[:10]:
+        if int(ev["impacto"]) != 0:
+            L.append(f"- **[{int(ev['impacto']):+d}]** {emisoras.get(ev['ticker'], ('Mercado',))[0]}: "
+                     f"{ev['titulo']}: {ev.get('razon', '')}")
+    (C.DIR_REPORTES / f"manana_{hoy}.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    print(f"   {len(cambios)} órdenes pendientes guardadas para la apertura del {hoy}")
+
+
+def ejecutar_ordenes_manana(cartera, aperturas, fecha_precio):
+    """Ejecuta las órdenes de la mañana al precio de apertura del día, si son de ese día."""
+    if not ARCH_ORDENES.exists():
+        return []
+    ordenes = json.loads(ARCH_ORDENES.read_text())
+    ARCH_ORDENES.unlink()  # se usan una sola vez
+    if ordenes["fecha"] != fecha_precio or pd.Timestamp(fecha_precio) not in aperturas.index:
+        print(f"   Órdenes de la mañana del {ordenes['fecha']} descartadas (no hubo apertura ese día).")
+        return []
+    precios_ap = aperturas.loc[pd.Timestamp(fecha_precio)].dropna()
+    motivos = {t: "🌅 " + m + " (apertura)" for t, m in ordenes["motivos"].items()}
+    ops = cartera.rebalancear(ordenes["objetivo"], precios_ap, motivos)
+    print(f"   {len(ops)} operaciones de la mañana ejecutadas al precio de apertura")
+    return [{**o, "fecha": fecha_precio} for o in ops]
+
+
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--modo", choices=["cierre", "manana"], default="cierre")
     p.add_argument("--analizador", choices=["auto", "ollama", "reglas"], default="auto")
     p.add_argument("--limite", type=int, default=0, help="usar solo las primeras N emisoras (pruebas)")
     args = p.parse_args()
@@ -135,9 +199,14 @@ def main():
     evaluaciones, nuevas = actualizar_noticias(emisoras, analizador)
     print(f"   {len(nuevas)} noticias nuevas analizadas")
 
+    if args.modo == "manana":
+        print("3) Preparando órdenes para la apertura...")
+        corrida_manana(emisoras, analizador, evaluaciones, nuevas)
+        return
+
     print("3) Descargando precios...")
     inicio = (date.today() - timedelta(days=200)).isoformat()
-    cierres = descargar_precios(list(emisoras) + [C.INDICE], inicio=inicio)
+    cierres, aperturas = descargar(list(emisoras) + [C.INDICE], inicio=inicio)
     guardar_precios(cierres)
     fecha_precio = cierres.index[-1].date().isoformat()
     precios = cierres.iloc[-1].dropna()
@@ -154,6 +223,7 @@ def main():
     if ya_operado:
         print(f"   Ya se operó con los precios del {fecha_precio}; no se repiten operaciones.")
     else:
+        operaciones += ejecutar_ordenes_manana(carteras["noticias_ia"], aperturas, fecha_precio)
         objetivos = {
             "noticias_ia": estrategia_noticias(puntos, list(carteras["noticias_ia"].posiciones), validos),
             "momentum": estrategia_momentum(cierres[validos], validos),
@@ -170,8 +240,7 @@ def main():
                             "efectivo": round(cartera.efectivo, 2),
                             "posiciones": len(cartera.posiciones),
                             "ipc": round(float(precios.get(C.INDICE, float("nan"))), 2)})
-        anexar_csv(ARCH_OPS, operaciones, ["fecha", "cartera", "ticker", "tipo", "acciones",
-                                           "precio", "monto", "comision", "motivo"])
+        anexar_csv(ARCH_OPS, operaciones, CAMPOS_OPS)
         anexar_csv(ARCH_HIST, resumen, ["fecha", "cartera", "valor", "efectivo", "posiciones", "ipc"])
 
     print("5) Escribiendo reporte...")

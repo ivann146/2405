@@ -28,6 +28,16 @@ Cada día hábil, después del cierre de la Bolsa:
    - **Vende** si la puntuación baja de −0.5.
 5. **📝 Escribe un reporte** en `reportes/ULTIMO.md`: qué compró, qué vendió y **las noticias que lo motivaron**.
 
+### Dos revisiones al día
+
+| Hora (Ciudad de México) | Qué pasa |
+|---|---|
+| 🌅 **7:17**, antes de que abra la Bolsa | Lee y califica las noticias de la noche. La cartera de la IA deja **órdenes pendientes** (todavía no existe el precio del día). Solo cuentan noticias publicadas antes de las 8:30, aunque la corrida se retrase. Reporte: `reportes/manana_AAAA-MM-DD.md`. |
+| 🔔 **8:30** | Abre la Bolsa. |
+| 🌆 **17:17**, después del cierre | 1) Ejecuta las órdenes de la mañana con el **precio de apertura real** del día (motivo marcado con 🌅). 2) Lee las noticias del día. 3) Las 3 carteras deciden y operan con el **precio de cierre**. |
+
+Las carteras de control (`momentum` e `indice`) no usan noticias, así que solo operan en la revisión de la tarde.
+
 ### Las 3 carteras (para saber si la IA sirve)
 
 | Cartera | Qué hace | Para qué |
@@ -117,11 +127,17 @@ Usan **precios reales**, pero **noticias inventadas** que a propósito "adivinan
 
 ## Ejecución automática (GitHub Actions)
 
-El archivo `.github/workflows/asistente_diario.yml` corre el asistente **cada día hábil a las 17:17 (hora de la Ciudad de México)** en los servidores gratuitos de GitHub. Instala Ollama, descarga el modelo, corre la simulación y guarda los resultados en el repositorio.
+El archivo `.github/workflows/asistente_diario.yml` corre el asistente **cada día hábil a las 7:17 y a las 17:17 (hora de la Ciudad de México)** en los servidores gratuitos de GitHub. Instala Ollama, descarga el modelo, corre la simulación y guarda los resultados en el repositorio.
 
-- GitHub solo ejecuta las tareas programadas desde la rama principal (`main`), así que el flujo debe estar en `main` para que corra solo.
-- También se puede correr a mano: pestaña **Actions** → *Asistente de inversión* → **Run workflow**.
-- En repositorios privados, GitHub da 2,000 minutos gratis al mes. Cada corrida debería tardar entre 15 y 40 minutos.
+- GitHub solo ejecuta las tareas programadas desde la rama principal (`main`), y a veces las inicia con algunos minutos de retraso.
+- También se puede correr a mano: pestaña **Actions** → *Asistente de inversión* → **Run workflow**, eligiendo `cierre` o `manana`.
+- En repositorios públicos, GitHub Actions es gratis y sin límite de minutos.
+
+Para correr la revisión de la mañana en tu computadora:
+
+```bash
+python src/ejecutar_dia.py --modo manana
+```
 
 ## Limitaciones conocidas
 
@@ -129,4 +145,5 @@ El archivo `.github/workflows/asistente_diario.yml` corre el asistente **cada d�
 - El modelo de 3B parámetros es pequeño: entiende bien el español, pero a veces se equivoca. El reporte muestra su razonamiento para que lo puedas revisar.
 - Las operaciones usan el **precio de cierre del día**; en la vida real habría pequeñas diferencias de precio.
 - La lista de emisoras se debe **revisar contra la composición oficial del IPC**, que cambia con el tiempo.
+- El laboratorio de la interfaz y los datos de ejemplo simulan solo la revisión de la tarde, no la de la mañana.
 - Pocas semanas de resultados no prueban nada: hacen falta **varios meses** para saber si la IA realmente agrega valor.
