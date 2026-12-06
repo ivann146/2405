@@ -16,7 +16,8 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 import config as C  # noqa: E402
 from estrategias import Parametros, _a_fecha, puntuacion_noticias  # noqa: E402
-from metricas import acierto, costo_promedio, curvas, riesgo  # noqa: E402
+from metricas import (CONFIANZA_EXIGIDA, acierto, costo_promedio, curvas, riesgo,  # noqa: E402
+                      suerte_o_habilidad, veredicto)
 from simulacion import simular  # noqa: E402
 
 st.set_page_config(page_title="Asistente de inversión IA", page_icon="📈", layout="wide")
@@ -114,7 +115,7 @@ HIST = D["historial"]
 OPS = D["operaciones"]
 
 pagina = st.sidebar.radio("Sección", ["🏠 Panel principal", "📰 Termómetro de noticias", "💼 Cartera",
-                                       "🔁 Operaciones", "🎯 ¿La IA acierta?", "🧠🤖 ML vs. noticias",
+                                       "🔁 Operaciones", "🎯 ¿La IA acierta?", "🎲 ¿Suerte o habilidad?", "🧠🤖 ML vs. noticias",
                                        "⚙️ Laboratorio", "🩺 Estado del sistema"])
 st.sidebar.divider()
 if fuente == "Datos de ejemplo":
@@ -274,6 +275,7 @@ if pagina == "🏠 Panel principal":
                       xaxis_title=None)
     fig.update_xaxes(tickformat="%d %b", dtick=86400000 if len(cv) <= 15 else None)
     st.plotly_chart(fig, width="stretch")
+    st.caption("🎲 ¿La que va ganando es mejor o solo tiene suerte? Revisa la sección **¿Suerte o habilidad?**")
 
     st.subheader("🚦 Ánimo del mercado según las noticias")
     tono, notas = PUNTOS["_MERCADO"]
@@ -768,3 +770,82 @@ elif pagina == "🩺 Estado del sistema":
                      "operaciones": st.column_config.NumberColumn("Operaciones", format="%d"),
                      "mensaje": st.column_config.TextColumn("Detalle", width="large")})
     st.caption("Para ver el detalle técnico de una falla, abre la pestaña **Actions** del repositorio en GitHub.")
+
+
+# ================================================================ SUERTE O HABILIDAD
+elif pagina == "🎲 ¿Suerte o habilidad?":
+    st.title("🎲 ¿Suerte o habilidad?")
+    st.markdown("En pocas semanas cualquier cartera puede ir ganando **por pura suerte**. Aquí se mide qué tan "
+                "probable es que la ventaja de cada estrategia sea real.")
+    if fuente == "Datos de ejemplo":
+        st.warning("En los datos de ejemplo las noticias son inventadas y \"adivinan\" el futuro, así que la IA "
+                   "con noticias saldrá como habilidad. Solo los datos reales dicen la verdad.")
+    cv = curva_con_ipc()
+    refs = [c for c in (NOMBRES_CARTERA["indice"], NOMBRES_CARTERA["IPC"]) if c in cv.columns]
+    if not refs:
+        st.info("Todavía no hay datos suficientes.")
+        st.stop()
+    ref = st.radio("Comparar contra", refs, horizontal=True,
+                   help="El Índice es la cartera con todas las emisoras por igual, con las mismas comisiones. "
+                        "Es la comparación más justa.")
+    candidatas = [c for c in cv.columns if c not in (ref, NOMBRES_CARTERA["IPC"])]
+
+    resultados = []
+    for col in candidatas:
+        res = suerte_o_habilidad(cv[col], cv[ref])
+        if res["dias"] < 2:
+            continue
+        icono, titulo, texto = veredicto(res)
+        resultados.append((col, res))
+        with st.container(border=True):
+            c1, c2 = st.columns([1, 1])
+            c1.markdown(f"### {icono} {col}")
+            c1.markdown(f"**{titulo}.** {texto}")
+            m1, m2, m3 = c2.columns(3)
+            m1.metric("Días", res["dias"])
+            m2.metric("vs. referencia", f"{res['exceso_total']:+.1%}")
+            m3.metric("Confianza", f"{res['confianza']:.0%}" if "confianza" in res else "-",
+                      help="En cuántas de 5,000 historias alternativas (armadas mezclando al azar bloques de "
+                           "días reales) la cartera le sigue ganando a la referencia.")
+            c2.progress(min(1.0, res.get("confianza", 0.0)),
+                        text=f"Se necesita {CONFIANZA_EXIGIDA:.0%} para decir que difícilmente es suerte")
+
+    if not resultados:
+        st.info("⏳ Todavía no hay suficientes días de datos. Esta página empieza a tener sentido después de unas "
+                "semanas de simulación (y a decir algo firme, después de varios meses).")
+    if resultados:
+        st.subheader("📏 Ventaja por año: lo que se ve y el rango probable")
+        g = pd.DataFrame([{"cartera": c, "ventaja": r["exceso_anual"], "bajo": r["ic_bajo"], "alto": r["ic_alto"]}
+                          for c, r in resultados if "ic_bajo" in r])
+        fig = go.Figure()
+        for _, f in g.iterrows():
+            fig.add_trace(go.Scatter(
+                x=[f["ventaja"]], y=[f["cartera"]], mode="markers", showlegend=False,
+                marker=dict(size=14, color=COLORES.get(f["cartera"], "#64748b")),
+                error_x=dict(type="data", symmetric=False, array=[f["alto"] - f["ventaja"]],
+                             arrayminus=[f["ventaja"] - f["bajo"]], thickness=3, width=8),
+                hovertemplate=f"<b>{f['cartera']}</b><br>Ventaja por año: {f['ventaja']:+.1%}<br>"
+                              f"Rango probable: {f['bajo']:+.1%} a {f['alto']:+.1%}<extra></extra>"))
+        fig.add_vline(x=0, line_dash="dot", annotation_text="igual que la referencia")
+        fig.update_layout(height=110 + 55 * len(g), xaxis_tickformat=".0%", margin=dict(l=10),
+                          xaxis_title=f"Ventaja por año contra {ref} (punto) y rango probable al 90% (línea)")
+        st.plotly_chart(fig, width="stretch")
+        st.caption("Si la línea cruza el cero, no se puede descartar que la estrategia sea igual (o peor) que la "
+                   "referencia. Con pocos días las líneas son muy largas: se van acortando con el tiempo.")
+
+    with st.expander("❓ ¿Cómo se calcula y qué tan confiable es?"):
+        st.markdown(f"""
+1. Se toma cuánto ganó o perdió cada día la cartera **menos** lo que hizo la referencia.
+2. Se arman **5,000 historias alternativas** juntando al azar bloques de 5 días reales (bloques para respetar
+   las rachas buenas y malas).
+3. La **confianza** es el porcentaje de esas historias en que la cartera sigue ganando.
+4. Para decir *"difícil que sea solo suerte"* se pide **{CONFIANZA_EXIGIDA:.0%}** y al menos 60 días.
+
+**¿Por qué tan exigente?** Compiten 5 estrategias. Si a cada una se le pidiera 95%, habría casi una
+probabilidad en cuatro de que **alguna** pareciera buena por puro azar. Con {CONFIANZA_EXIGIDA:.0%} ese riesgo
+baja mucho, aunque no a cero: en una prueba con 200 carteras sin ninguna ventaja real, un 2.5% salió marcado
+como ✅ (con pocos datos el método es un poco optimista).
+
+**Los "días que faltan"** suponen que la ventaja se mantendrá igual, lo cual casi nunca pasa: tómalos como
+una idea del orden de magnitud, no como una fecha exacta.
+""")

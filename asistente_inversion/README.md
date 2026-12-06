@@ -173,6 +173,15 @@ Para correr la revisión de la mañana en tu computadora:
 python src/ejecutar_dia.py --modo manana
 ```
 
+## 🎲 ¿Suerte o habilidad?
+
+En pocas semanas cualquier cartera puede ir ganando por pura suerte. La sección **🎲 ¿Suerte o habilidad?** compara cada estrategia contra el Índice (o el IPC):
+
+- Arma 5,000 "historias alternativas" mezclando al azar bloques de 5 días reales (*bootstrap por bloques*) y cuenta en cuántas la cartera sigue ganando: esa es la **confianza**.
+- ✅ *"Difícil que sea solo suerte"* exige **99%** de confianza y al menos 60 días. Es más estricto que el 95% habitual porque compiten 5 estrategias: con 95% habría casi 1 en 4 de probabilidad de que alguna pareciera buena por azar.
+- Estima cuántos días más harían falta para que la ventaja fuera clara, si se mantuviera igual.
+- En una prueba con 200 carteras sin ventaja real, un 2.5% salió marcado como ✅: el método no es perfecto, pero filtra la mayor parte de la suerte.
+
 ## 🩺 Estado del sistema
 
 Cada corrida automática (o su falla) queda registrada en `datos/corridas.csv`: hora, tipo, si terminó bien, noticias analizadas, búsquedas con error y operaciones. Si falla un paso de GitHub **antes** del programa (por ejemplo, instalar la IA), el flujo también lo registra.

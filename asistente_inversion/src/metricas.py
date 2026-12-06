@@ -79,3 +79,77 @@ def costo_promedio(operaciones, cartera):
                 acciones.pop(t, None)
                 costo.pop(t, None)
     return costo
+
+
+# Para decir "difícil que sea suerte" se pide 99% (no 95%): como compiten 5 estrategias, con 95%
+# habría ~23% de probabilidad de que al menos una lo pareciera por puro azar; con 99%, ~5%.
+CONFIANZA_EXIGIDA = 0.99
+Z_EXIGIDA = 2.33  # valor de la normal para 99% de una cola
+
+
+def suerte_o_habilidad(valores, referencia, n_remuestreos=5000, bloque=5, semilla=7):
+    """¿La diferencia entre una cartera y su referencia puede ser pura suerte?
+
+    Usa un *bootstrap por bloques*: toma los rendimientos diarios de la diferencia
+    (cartera menos referencia), arma miles de "historias alternativas" juntando al azar
+    bloques de `bloque` días seguidos (para respetar rachas), y cuenta en cuántas la
+    cartera le sigue ganando a la referencia. Ese porcentaje es la "confianza".
+
+    También estima cuántos días de datos harían falta para que la ventaja observada,
+    si se mantiene igual, sea estadísticamente clara (con CONFIANZA_EXIGIDA).
+    """
+    df = pd.concat([valores, referencia], axis=1).dropna()
+    r = df.pct_change().dropna()
+    d = (r.iloc[:, 0] - r.iloc[:, 1]).to_numpy()
+    n = len(d)
+    res = {"dias": n}
+    if n < 2:
+        return res
+    res["exceso_total"] = (df.iloc[-1, 0] / df.iloc[0, 0]) / (df.iloc[-1, 1] / df.iloc[0, 1]) - 1
+    media, desv = d.mean(), d.std(ddof=1)
+    res["exceso_anual"] = media * DIAS_HABILES_ANIO
+
+    rng = np.random.default_rng(semilla)
+    b = bloque if n >= 2 * bloque else 1
+    n_bloques = int(np.ceil(n / b))
+    inicios = rng.integers(0, n - b + 1, size=(n_remuestreos, n_bloques))
+    idx = (inicios[:, :, None] + np.arange(b)).reshape(n_remuestreos, -1)[:, :n]
+    medias = d[idx].mean(axis=1)
+    res["confianza"] = float((medias > 0).mean())
+    res["ic_bajo"], res["ic_alto"] = (np.percentile(medias, [5, 95]) * DIAS_HABILES_ANIO).tolist()
+
+    if media > 0 and desv > 0:
+        necesarios = int(np.ceil((Z_EXIGIDA * desv / media) ** 2))
+        res["dias_necesarios"] = necesarios
+        res["dias_faltan"] = max(0, necesarios - n)
+    return res
+
+
+def veredicto(res, minimo_dias=20, dias_firmes=60):
+    """Traduce el resultado a (ícono, título, explicación) en lenguaje simple."""
+    n = res.get("dias", 0)
+    if n < minimo_dias:
+        return ("⏳", "Muy pocos días",
+                f"Solo hay {n} días de datos. Con tan poco, cualquier diferencia es ruido: hacen falta al menos "
+                f"{minimo_dias} para empezar a opinar.")
+    conf = res["confianza"]
+    if res["exceso_anual"] <= 0:
+        return ("📉", "Va perdiendo",
+                f"Le va peor que la referencia ({res['exceso_total']:+.1%}). Con estos datos no hay señal de "
+                f"habilidad.")
+    faltan = res.get("dias_faltan")
+    extra = ""
+    if faltan:
+        extra = (f" Si la ventaja se mantuviera igual, harían falta unos **{faltan:,} días hábiles más** "
+                 f"(≈ {faltan / 21:.0f} meses) para que fuera clara.")
+    if conf < 0.80:
+        return ("🎲", "Probablemente suerte",
+                f"Va ganando ({res['exceso_total']:+.1%}), pero solo en {conf:.0%} de las historias "
+                f"alternativas sigue ganando. Eso pasa seguido por puro azar.{extra}")
+    if conf < CONFIANZA_EXIGIDA or n < dias_firmes:
+        return ("🤔", "Hay indicios, pero aún no es concluyente",
+                f"Va ganando ({res['exceso_total']:+.1%}) y en {conf:.0%} de las historias alternativas sigue "
+                f"ganando. Es prometedor, pero todavía podría ser suerte.{extra}")
+    return ("✅", "Difícil que sea solo suerte",
+            f"Va ganando ({res['exceso_total']:+.1%}) y en {conf:.0%} de las historias alternativas sigue "
+            f"ganando, con {n} días de datos.")
