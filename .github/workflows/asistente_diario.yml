@@ -63,9 +63,17 @@ jobs:
           ollama pull "$MODELO"
 
       - name: Ejecutar el asistente (${{ env.MODO }})
+        id: ejecutar
         run: python src/ejecutar_dia.py --modo "$MODO" --analizador ollama
 
+      # Si falló un paso ANTES del programa (instalar Python, la IA...), dejarlo en la bitácora.
+      # Si falló el programa mismo, él ya lo registró.
+      - name: Registrar la falla en la bitácora
+        if: failure() && steps.ejecutar.outcome != 'failure'
+        run: python3 src/bitacora.py --falla "$MODO" "Falló un paso de GitHub Actions antes de ejecutar el programa (ver la pestaña Actions)"
+
       - name: Guardar resultados
+        if: always()     # también cuando algo falló, para que la bitácora llegue a la interfaz
         run: |
           git config user.name "asistente-inversion[bot]"
           git config user.email "asistente-inversion@users.noreply.github.com"

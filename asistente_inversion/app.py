@@ -115,12 +115,87 @@ OPS = D["operaciones"]
 
 pagina = st.sidebar.radio("Sección", ["🏠 Panel principal", "📰 Termómetro de noticias", "💼 Cartera",
                                        "🔁 Operaciones", "🎯 ¿La IA acierta?", "🧠🤖 ML vs. noticias",
-                                       "⚙️ Laboratorio"])
+                                       "⚙️ Laboratorio", "🩺 Estado del sistema"])
 st.sidebar.divider()
 if fuente == "Datos de ejemplo":
     st.sidebar.warning("**Datos de ejemplo:** precios reales, pero **noticias inventadas** que a propósito "
                        "\"adivinan\" el futuro más de lo normal. Los resultados no prueban nada.")
 st.sidebar.info("⚠️ Simulación educativa. No es recomendación de inversión.")
+
+# ---------------------------------------------------------------- estado del sistema
+# Horarios de las corridas automáticas (hora de la Ciudad de México, lunes a viernes) y cuánto
+# esperar antes de considerar que una no llegó (GitHub a veces las retrasa y la de la IA tarda).
+HORARIOS = {
+    "manana": {"nombre": "🌅 Mañana", "horas": [(7, 17)], "tolerancia": 120},
+    "hora": {"nombre": "⚡ Cada hora", "horas": [(h, 37) for h in range(9, 15)], "tolerancia": 75},
+    "cierre": {"nombre": "🌆 Cierre", "horas": [(17, 17)], "tolerancia": 150},
+}
+
+
+def cargar_corridas():
+    ruta = C.RAIZ / "datos" / "corridas.csv"  # siempre la de los datos reales
+    if not ruta.exists():
+        return pd.DataFrame()
+    df = pd.read_csv(ruta)
+    for c in ("inicio_utc", "fin_utc"):
+        df[c] = pd.to_datetime(df[c], utc=True, format="mixed").dt.tz_convert(ZONA_MX)
+    return df
+
+
+def ultima_esperada(modo, ahora):
+    """Última hora en que la corrida `modo` ya debió haber terminado (o None)."""
+    h = HORARIOS[modo]
+    for atras in range(0, 8):
+        dia = (ahora - timedelta(days=atras)).date()
+        if dia.weekday() >= 5:
+            continue
+        for hh, mm in sorted(h["horas"], reverse=True):
+            prog = pd.Timestamp(dia.year, dia.month, dia.day, hh, mm, tz=ZONA_MX)
+            if prog + timedelta(minutes=h["tolerancia"]) <= ahora:
+                return prog
+    return None
+
+
+def revisar_sistema(corridas, ahora=None):
+    """Regresa {modo: (semáforo, texto)} y la lista de problemas."""
+    ahora = ahora or pd.Timestamp.now(tz=ZONA_MX)
+    estado, problemas = {}, []
+    if corridas.empty:
+        return estado, problemas
+    inicio_bitacora = corridas["inicio_utc"].min()
+    for modo, h in HORARIOS.items():
+        del_modo = corridas[corridas["modo"] == modo]
+        esperada = ultima_esperada(modo, ahora)
+        ultima = del_modo.iloc[-1] if not del_modo.empty else None
+        ok = del_modo[del_modo["estado"] == "ok"]
+        if ultima is not None and ultima["estado"] == "error":
+            texto = f"Falló el {ultima['inicio_utc']:%d/%m a las %H:%M}: {ultima['mensaje']}"
+            estado[modo] = ("🔴", texto)
+            problemas.append(f"{h['nombre']}: {texto}")
+        elif esperada is not None and esperada > inicio_bitacora and (ok.empty or ok["inicio_utc"].max() < esperada):
+            texto = f"Debió correr el {esperada:%d/%m a las %H:%M} y no hay registro."
+            estado[modo] = ("🔴", texto)
+            problemas.append(f"{h['nombre']}: {texto}")
+        elif ultima is None:
+            estado[modo] = ("⏳", "Todavía no le ha tocado correr desde que existe la bitácora.")
+        else:
+            duracion = (ultima["fin_utc"] - ultima["inicio_utc"]).total_seconds() / 60
+            texto = f"Última: {ultima['inicio_utc']:%d/%m %H:%M} ({duracion:.0f} min)"
+            alerta = ""
+            if pd.notna(ultima.get("errores_noticias")) and ultima["errores_noticias"] >= 10:
+                alerta = f" · {int(ultima['errores_noticias'])} búsquedas de noticias fallaron"
+                problemas.append(f"{h['nombre']}: muchas búsquedas de noticias fallaron "
+                                 "(Google Noticias podría estar bloqueando).")
+            if str(ultima.get("analizador", "")).startswith("reglas"):
+                alerta += " · usó palabras clave en vez de la IA"
+                problemas.append(f"{h['nombre']}: la IA no estuvo disponible, se usaron palabras clave.")
+            estado[modo] = ("🟡" if alerta else "🟢", texto + alerta)
+    return estado, problemas
+
+
+CORRIDAS = cargar_corridas()
+ESTADO_SISTEMA, PROBLEMAS = revisar_sistema(CORRIDAS)
+
 
 fin_noticias = max((_a_fecha(e["fecha"]) for e in EVS), default=None)
 PUNTOS = puntuacion_noticias(EVS, ahora=fin_noticias) if EVS else {"_MERCADO": (0.0, [])}
@@ -165,6 +240,9 @@ def curva_con_ipc():
 # ================================================================ 1. PANEL PRINCIPAL
 if pagina == "🏠 Panel principal":
     st.title("🏠 Panel principal")
+    if PROBLEMAS:
+        st.error("**⚠️ Algo falló en las corridas automáticas.** Revisa la sección **🩺 Estado del sistema**.  \n"
+                 + "  \n".join(f"• {p}" for p in PROBLEMAS))
     cv = curva_con_ipc()
     st.caption(f"Del {cv.index[0]:%d/%m/%Y} al {cv.index[-1]:%d/%m/%Y} · capital inicial "
                f"${C.CAPITAL_INICIAL:,.0f} por cartera")
@@ -638,3 +716,55 @@ elif pagina == "⚙️ Laboratorio":
             c2.metric("Confianza", f"{r['confianza']:.0%}")
             c3.metric("Horizonte", r["horizonte"])
             st.info(f"**Razón:** {r['razon']}")
+
+
+# ================================================================ 8. ESTADO DEL SISTEMA
+elif pagina == "🩺 Estado del sistema":
+    st.title("🩺 Estado del sistema")
+    st.caption("¿Están funcionando las corridas automáticas de GitHub? Horarios en hora de la Ciudad de México, "
+               "de lunes a viernes. Esta página siempre muestra los **datos reales**.")
+    if CORRIDAS.empty:
+        st.info("Todavía no hay registros. La bitácora empieza con la próxima corrida automática.")
+        st.stop()
+    if PROBLEMAS:
+        st.error("**Hay problemas:**  \n" + "  \n".join(f"• {p}" for p in PROBLEMAS))
+    else:
+        st.success("✅ Todo funciona: las corridas recientes terminaron bien.")
+
+    horarios_txt = {"manana": "7:17", "hora": "9:37 a 14:37", "cierre": "17:17"}
+    for col, (modo, h) in zip(st.columns(3), HORARIOS.items()):
+        semaforo, texto = ESTADO_SISTEMA.get(modo, ("⏳", "Sin registros."))
+        with col.container(border=True):
+            st.markdown(f"### {semaforo} {h['nombre']}")
+            st.caption(f"Programada: {horarios_txt[modo]}")
+            st.write(texto)
+
+    st.subheader("📰 Noticias nuevas analizadas por día")
+    cr = CORRIDAS.assign(dia=CORRIDAS["inicio_utc"].dt.date)
+    por_dia = cr.groupby("dia")[["noticias_nuevas", "errores_noticias"]].sum().tail(30)
+    if not por_dia.empty:
+        fig = px.bar(por_dia.reset_index().rename(columns={"noticias_nuevas": "Analizadas",
+                                                           "errores_noticias": "Con error"}),
+                     x="dia", y=["Analizadas", "Con error"], barmode="group",
+                     color_discrete_sequence=["#7c3aed", "#dc2626"],
+                     labels={"dia": "", "value": "Noticias", "variable": ""})
+        fig.update_layout(height=320, legend=dict(orientation="h", y=1.15))
+        fig.update_xaxes(tickformat="%d %b")
+        st.plotly_chart(fig, width="stretch")
+        st.caption("Si un día hábil aparece en cero, probablemente falló la lectura de noticias.")
+
+    st.subheader("🗒️ Últimas corridas")
+    tabla = CORRIDAS.iloc[::-1].head(40).copy()
+    tabla["inicio"] = tabla["inicio_utc"].dt.strftime("%d/%m %H:%M")
+    tabla["duración"] = ((tabla["fin_utc"] - tabla["inicio_utc"]).dt.total_seconds() / 60).round(0)
+    tabla["corrida"] = tabla["modo"].map(lambda m: HORARIOS.get(m, {}).get("nombre", m))
+    tabla["resultado"] = tabla["estado"].map({"ok": "✅ bien", "error": "❌ falló"})
+    st.dataframe(tabla[["inicio", "corrida", "resultado", "duración", "noticias_nuevas", "errores_noticias",
+                        "operaciones", "analizador", "mensaje"]],
+                 hide_index=True, width="stretch", column_config={
+                     "duración": st.column_config.NumberColumn("Duración (min)", format="%d"),
+                     "noticias_nuevas": st.column_config.NumberColumn("Noticias", format="%d"),
+                     "errores_noticias": st.column_config.NumberColumn("Errores", format="%d"),
+                     "operaciones": st.column_config.NumberColumn("Operaciones", format="%d"),
+                     "mensaje": st.column_config.TextColumn("Detalle", width="large")})
+    st.caption("Para ver el detalle técnico de una falla, abre la pestaña **Actions** del repositorio en GitHub.")

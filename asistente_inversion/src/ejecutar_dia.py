@@ -30,6 +30,7 @@ import pandas as pd
 
 import config as C
 from analizador import AnalizadorOllama, AnalizadorReglas, crear_analizador
+from bitacora import ahora_utc, registrar
 from cartera import Cartera
 from estrategias import (_a_fecha, estrategia_indice, estrategia_momentum, estrategia_noticias,
                          puntuacion_noticias)
@@ -83,7 +84,7 @@ def anexar_csv(ruta, filas, campos):
 def actualizar_noticias(emisoras, analizador):
     previas = leer_csv(ARCH_EVAL)
     vistas = {(e["id"], e["ticker"]) for e in previas}
-    nuevas = []
+    nuevas, errores = [], 0
 
     busquedas = [(t, nombre, consulta) for t, (nombre, consulta) in emisoras.items()]
     busquedas += [("MERCADO", "la Bolsa Mexicana de Valores en general", q) for q in C.BUSQUEDAS_MERCADO]
@@ -93,6 +94,7 @@ def actualizar_noticias(emisoras, analizador):
             encontradas = buscar_noticias(consulta, dias=C.DIAS_NOTICIAS, maximo=C.MAX_NOTICIAS_POR_EMISORA)
         except Exception as e:  # una falla de red no debe detener toda la corrida
             print(f"  ! No se pudieron leer noticias de {nombre}: {e}", file=sys.stderr)
+            errores += 1
             continue
         for n in encontradas:
             if (n["id"], ticker) in vistas:
@@ -102,6 +104,7 @@ def actualizar_noticias(emisoras, analizador):
                 ev = analizador.evaluar(n, nombre)
             except Exception as e:
                 print(f"  ! Error analizando '{n['titulo'][:60]}': {e}", file=sys.stderr)
+                errores += 1
                 continue
             fila = {**n, **ev, "ticker": ticker}
             nuevas.append(fila)
@@ -113,7 +116,7 @@ def actualizar_noticias(emisoras, analizador):
     for e in todas:
         e["impacto"] = int(e["impacto"])
         e["confianza"] = float(e["confianza"])
-    return todas, nuevas
+    return todas, nuevas, errores
 
 
 # ---------------------------------------------------------------- 3: precios
@@ -188,6 +191,7 @@ def corrida_manana(emisoras, analizador, evaluaciones, nuevas):
                      f"{ev['titulo']}: {ev.get('razon', '')}")
     (C.DIR_REPORTES / f"manana_{hoy}.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     print(f"   Órdenes guardadas para la apertura del {hoy}. Macro: {explicacion}")
+    return f"Órdenes para la apertura. {explicacion}"
 
 
 def ejecutar_ordenes_manana(carteras, aperturas, fecha_precio):
@@ -293,7 +297,7 @@ def corrida_hora(emisoras, evaluaciones, nuevas):
     precios_ahora, hora_barra = precios_intradia(list(emisoras) + [C.INDICE])
     if not precios_ahora:
         print("   La Bolsa no tiene operaciones hoy (cerrada o día festivo).")
-        return
+        return 0, "La Bolsa no tuvo operaciones (cerrada o día festivo)."
     hora = f"{hora_barra:%H:%M}"
     inicio = (date.today() - timedelta(days=20)).isoformat()
     cierres, aperturas = descargar(list(emisoras) + [C.INDICE], inicio=inicio)
@@ -350,14 +354,31 @@ def corrida_hora(emisoras, evaluaciones, nuevas):
     with ruta.open("a", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n\n")
     print(f"   {len(operaciones)} operaciones. Bitácora: reportes/intradia_{hoy}.md")
+    return len(operaciones), f"Precios de las {hora}; {len(urgentes)} noticias urgentes."
 
 
 def main():
+    """Ejecuta la corrida y la registra en la bitácora, haya salido bien o mal."""
+    inicio = ahora_utc()
+    info = {"modo": "?"}
+    try:
+        _main(info)
+    except BaseException as e:
+        if isinstance(e, SystemExit) and e.code in (0, None):
+            raise
+        mensaje = str(e) if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"
+        registrar(inicio, info.pop("modo"), "error", mensaje=mensaje, **info)
+        raise
+    registrar(inicio, info.pop("modo"), "ok", **info)
+
+
+def _main(info):
     p = argparse.ArgumentParser()
     p.add_argument("--modo", choices=["cierre", "manana", "hora"], default="cierre")
     p.add_argument("--analizador", choices=["auto", "ollama", "reglas"], default="auto")
     p.add_argument("--limite", type=int, default=0, help="usar solo las primeras N emisoras (pruebas)")
     args = p.parse_args()
+    info["modo"] = args.modo
 
     for d in (C.DIR_DATOS, C.DIR_ESTADO, C.DIR_REPORTES):
         d.mkdir(exist_ok=True)
@@ -368,18 +389,20 @@ def main():
     if args.analizador == "ollama" and not analizador.disponible():
         sys.exit(f"Ollama no está disponible o falta el modelo {C.OLLAMA_MODELO}. Ejecuta: ollama pull {C.OLLAMA_MODELO}")
     print(f"Analizador: {analizador.nombre}")
+    info["analizador"] = analizador.nombre
 
     print("1-2) Leyendo y analizando noticias...")
-    evaluaciones, nuevas = actualizar_noticias(emisoras, analizador)
+    evaluaciones, nuevas, errores = actualizar_noticias(emisoras, analizador)
+    info.update(noticias_nuevas=len(nuevas), errores_noticias=errores)
     print(f"   {len(nuevas)} noticias nuevas analizadas")
 
     if args.modo == "manana":
         print("3) Preparando órdenes para la apertura...")
-        corrida_manana(emisoras, analizador, evaluaciones, nuevas)
+        info["mensaje"] = corrida_manana(emisoras, analizador, evaluaciones, nuevas)
         return
     if args.modo == "hora":
         print("3) Revisión con la Bolsa abierta...")
-        corrida_hora(emisoras, evaluaciones, nuevas)
+        info["operaciones"], info["mensaje"] = corrida_hora(emisoras, evaluaciones, nuevas)
         return
 
     print("3) Descargando precios...")
@@ -387,6 +410,7 @@ def main():
     cierres, aperturas = descargar(list(emisoras) + [C.INDICE] + C.TICKERS_MACRO, inicio=inicio)
     guardar_precios(cierres)
     fecha_precio = cierres.index[-1].date().isoformat()
+    info["fecha_precios"] = fecha_precio
     precios = cierres.iloc[-1].dropna()
     validos = [t for t in emisoras if t in precios.index]
 
@@ -400,6 +424,7 @@ def main():
 
     if ya_operado:
         print(f"   Ya se operó con los precios del {fecha_precio}; no se repiten operaciones.")
+        info["mensaje"] = f"Sin precios nuevos (ya se había operado con los del {fecha_precio})."
     else:
         operaciones += ejecutar_ordenes_manana(carteras, aperturas, fecha_precio)
         objetivos = {
@@ -436,6 +461,7 @@ def main():
         anexar_csv(ARCH_OPS, operaciones, CAMPOS_OPS)
         anexar_csv(ARCH_HIST, resumen, ["fecha", "cartera", "valor", "efectivo", "posiciones", "ipc"])
 
+    info["operaciones"] = len(operaciones)
     print("5) Escribiendo reporte...")
     texto = escribir_reporte(fecha_precio, analizador, nuevas, puntos, carteras, precios, operaciones,
                              emisoras, notas)

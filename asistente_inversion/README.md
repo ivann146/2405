@@ -173,6 +173,18 @@ Para correr la revisión de la mañana en tu computadora:
 python src/ejecutar_dia.py --modo manana
 ```
 
+## 🩺 Estado del sistema
+
+Cada corrida automática (o su falla) queda registrada en `datos/corridas.csv`: hora, tipo, si terminó bien, noticias analizadas, búsquedas con error y operaciones. Si falla un paso de GitHub **antes** del programa (por ejemplo, instalar la IA), el flujo también lo registra.
+
+La sección **🩺 Estado del sistema** de la interfaz usa esa bitácora para mostrar un semáforo por tipo de corrida:
+
+- 🟢 Corrió bien a su hora.
+- 🟡 Corrió, pero con problemas (muchas búsquedas de noticias fallaron, o la IA no estuvo disponible y se usaron palabras clave).
+- 🔴 Falló, o debió correr y no hay registro (se da un margen porque GitHub a veces retrasa las corridas).
+
+Si hay algo en rojo o amarillo, el panel principal muestra un aviso.
+
 ## Limitaciones conocidas
 
 - Solo lee **títulos y resúmenes** de las noticias, no el artículo completo.
